@@ -249,9 +249,10 @@ pub fn export(snapshot: &Snapshot) -> Export {
     }
 
     let mut exported_tables: BTreeSet<QualifiedName> = BTreeSet::new();
+    let mut exported_keys: BTreeMap<QualifiedName, Vec<Vec<String>>> = BTreeMap::new();
     let mut deferred: Vec<(String, &Table, &Index)> = Vec::new();
     for table in &snapshot.tables {
-        if let Some(fks) = export_table(&mut ex, table, &auto_increment) {
+        if let Some(fks) = export_table(&mut ex, table, &auto_increment, &mut exported_keys) {
             exported_tables.insert(table.name.clone());
             deferred.extend(
                 fks.into_iter()
@@ -260,10 +261,32 @@ pub fn export(snapshot: &Snapshot) -> Export {
         }
     }
     for (path, table, index) in deferred {
-        export_foreign_key(&mut ex, &path, table, index, &exported_tables);
+        export_foreign_key(
+            &mut ex,
+            &path,
+            table,
+            index,
+            &exported_tables,
+            &exported_keys,
+        );
     }
 
     export_views(&mut ex, &snapshot.views, &exported_tables);
+
+    // Objects hidden from the reader are absent from the snapshot itself,
+    // so no per-object warning can name them.
+    let owners_partial = snapshot.completeness.owners.iter().any(|o| {
+        o.families
+            .values()
+            .any(|f| f.visibility != crate::model::Visibility::Complete)
+    }) || snapshot
+        .completeness
+        .other_owners
+        .as_ref()
+        .is_some_and(|f| f.visibility != crate::model::Visibility::Complete);
+    if owners_partial {
+        ex.warn("snapshot", "completeness", "snapshot_coverage_incomplete");
+    }
 
     ex.warnings.sort();
     ex.warnings.dedup();
@@ -347,6 +370,7 @@ fn export_table<'a>(
     ex: &mut Exporter,
     table: &'a Table,
     auto_increment: &BTreeMap<(QualifiedName, String), &Serial>,
+    exported_keys: &mut BTreeMap<QualifiedName, Vec<Vec<String>>>,
 ) -> Option<Vec<&'a Index>> {
     let path = object_path("tables", &table.name);
     let Some(name) = qualified(&table.name) else {
@@ -378,9 +402,10 @@ fn export_table<'a>(
         if let Some(serial) = auto_increment.get(&(table.name.clone(), column.name.clone())) {
             // The seed is the serial's start value, which 11.4.7 hides; the
             // minimum is the seed for every serial CUBRID creates by default.
-            match (&serial.min_value, &serial.increment) {
-                (Some(min), Some(inc)) => {
-                    line.push_str(&format!(" AUTO_INCREMENT({min}, {inc})"));
+            let seed = serial.start_value.as_ref().or(serial.min_value.as_ref());
+            match (seed, &serial.increment) {
+                (Some(seed), Some(inc)) => {
+                    line.push_str(&format!(" AUTO_INCREMENT({seed}, {inc})"));
                     if serial.start_value.is_none() {
                         ex.warn(&path, &part, "auto_increment_seed_from_min_value");
                     }
@@ -409,10 +434,12 @@ fn export_table<'a>(
     let mut index_statements = Vec::new();
     for index in &table.indexes {
         let part = format!("indexes/{}", escape_segment(&index.name));
+        // Capture writes raw names into coverage paths.
+        let raw = format!("indexes/{}", index.name);
         let noted = table
             .coverage
             .iter()
-            .find(|n| n.path == part || n.path.starts_with(&format!("{part}/")));
+            .find(|n| n.path == raw || n.path.starts_with(&format!("{raw}/")));
         if let Some(note) = noted {
             if index.kind != IndexKind::ForeignKey || note.reason != "referenced_object_not_visible"
             {
@@ -426,11 +453,35 @@ fn export_table<'a>(
         };
         let columns: Vec<Option<&str>> = index.keys.iter().map(|k| k.column.as_deref()).collect();
         match index.kind {
+            IndexKind::Unique
+                if index
+                    .keys
+                    .iter()
+                    .any(|k| k.direction == Direction::Desc || k.prefix_length.is_some()) =>
+            {
+                // A constraint clause cannot carry member order or prefix;
+                // keep them with a unique index statement.
+                match index_members(index) {
+                    Some(members) if index.reverse != Some(true) && index.filter.is_none() => {
+                        index_statements.push(format!(
+                            "CREATE UNIQUE INDEX {index_name} ON {name} ({})",
+                            members.join(", ")
+                        ));
+                    }
+                    _ => ex.warn(&path, &part, "unsupported_key_member"),
+                }
+            }
             IndexKind::PrimaryKey | IndexKind::Unique => {
                 let Some(list) = column_list(&columns) else {
                     ex.warn(&path, &part, "unsupported_key_member");
                     continue;
                 };
+                exported_keys.entry(table.name.clone()).or_default().push(
+                    columns
+                        .iter()
+                        .map(|c| c.unwrap_or_default().to_string())
+                        .collect(),
+                );
                 let kind = if index.kind == IndexKind::PrimaryKey {
                     "PRIMARY KEY"
                 } else {
@@ -440,26 +491,10 @@ fn export_table<'a>(
             }
             IndexKind::ForeignKey => foreign_keys.push(index),
             IndexKind::Index => {
-                let mut members = Vec::new();
-                for key in &index.keys {
-                    let Some(column) = key.column.as_deref().and_then(ident) else {
-                        ex.warn(&path, &part, "unsupported_key_member");
-                        members.clear();
-                        break;
-                    };
-                    let mut member = column;
-                    if let Some(prefix) = key.prefix_length {
-                        member.push_str(&format!("({prefix})"));
-                    }
-                    member.push_str(match key.direction {
-                        Direction::Desc => " DESC",
-                        _ => "",
-                    });
-                    members.push(member);
-                }
-                if members.is_empty() {
+                let Some(members) = index_members(index) else {
+                    ex.warn(&path, &part, "unsupported_key_member");
                     continue;
-                }
+                };
                 if index.reverse == Some(true) {
                     ex.warn(&path, &part, "reverse_index_not_exported");
                     continue;
@@ -481,7 +516,7 @@ fn export_table<'a>(
     match table.reuse_oid {
         Some(true) => options.push("REUSE_OID".to_string()),
         Some(false) => options.push("DONT_REUSE_OID".to_string()),
-        None => {}
+        None => ex.warn(&path, "reuse_oid", "reuse_oid_unknown"),
     }
     if let Some(collation) = table.collation.as_deref().and_then(ident_word) {
         options.push(format!("COLLATE {collation}"));
@@ -501,6 +536,7 @@ fn export_foreign_key(
     table: &Table,
     index: &Index,
     exported: &BTreeSet<QualifiedName>,
+    exported_keys: &BTreeMap<QualifiedName, Vec<Vec<String>>>,
 ) {
     let part = format!("indexes/{}", escape_segment(&index.name));
     let Some(target) = &index.references else {
@@ -510,6 +546,14 @@ fn export_foreign_key(
     if !exported.contains(&target.table) {
         // The target is hidden, outside the snapshot or was not exported.
         ex.warn(path, &part, "referenced_object_not_exported");
+        return;
+    }
+    let key_exported = exported_keys
+        .get(&target.table)
+        .is_some_and(|keys| keys.iter().any(|k| k == &target.columns));
+    if !key_exported {
+        // The referenced primary or unique key was left out of the export.
+        ex.warn(path, &part, "referenced_key_not_exported");
         return;
     }
     let columns: Vec<Option<&str>> = index.keys.iter().map(|k| k.column.as_deref()).collect();
@@ -549,7 +593,18 @@ fn export_foreign_key(
 /// Views referenced from a definition, read from `[owner.name]` tokens.
 fn referenced_names(definition: &str) -> BTreeSet<QualifiedName> {
     let mut names = BTreeSet::new();
-    let mut rest = definition;
+    // Drop string literals first so `'[x.y]'` is not taken for a reference.
+    let mut code = String::with_capacity(definition.len());
+    let mut in_string = false;
+    for c in definition.chars() {
+        if c == '\'' {
+            in_string = !in_string;
+            code.push(' ');
+        } else if !in_string {
+            code.push(c);
+        }
+    }
+    let mut rest = code.as_str();
     while let Some(start) = rest.find('[') {
         let after = &rest[start + 1..];
         let Some(end) = after.find(']') else { break };
@@ -599,8 +654,9 @@ fn export_views(ex: &mut Exporter, views: &[View], tables: &BTreeSet<QualifiedNa
         }
         for name in ready {
             let (view, _) = pending.remove(name).expect("ready view is pending");
-            emit_view(ex, view);
-            done.insert(view.name.clone());
+            if emit_view(ex, view) {
+                done.insert(view.name.clone());
+            }
         }
     }
     // Whatever is left depends on a cycle or on a view that was skipped.
@@ -613,16 +669,36 @@ fn export_views(ex: &mut Exporter, views: &[View], tables: &BTreeSet<QualifiedNa
     }
 }
 
-fn emit_view(ex: &mut Exporter, view: &View) {
+fn emit_view(ex: &mut Exporter, view: &View) -> bool {
     let path = object_path("views", &view.name);
     let names: Vec<Option<&str>> = view.columns.iter().map(|c| Some(c.name.as_str())).collect();
     let (Some(name), Some(columns)) = (qualified(&view.name), column_list(&names)) else {
         ex.warn(&path, "", "identifier_not_quotable");
-        return;
+        return false;
     };
     let definition = view.definition.as_deref().unwrap_or_default().trim();
     ex.statements
         .push(format!("CREATE VIEW {name} ({columns}) AS {definition}"));
+    true
+}
+
+/// Index members with prefix length and direction, or `None` when a member
+/// is an expression or cannot be quoted.
+fn index_members(index: &Index) -> Option<Vec<String>> {
+    index
+        .keys
+        .iter()
+        .map(|key| {
+            let mut member = key.column.as_deref().and_then(ident)?;
+            if let Some(prefix) = key.prefix_length {
+                member.push_str(&format!("({prefix})"));
+            }
+            if key.direction == Direction::Desc {
+                member.push_str(" DESC");
+            }
+            Some(member)
+        })
+        .collect()
 }
 
 #[cfg(test)]

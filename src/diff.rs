@@ -518,6 +518,14 @@ fn compare_table(changes: &mut Vec<Change>, path: &str, b: &Table, a: &Table, no
         &a.collation,
         notes,
     );
+    field(
+        changes,
+        path,
+        "reuse_oid",
+        &b.reuse_oid,
+        &a.reuse_oid,
+        notes,
+    );
     compare_columns(changes, path, &b.columns, &a.columns, notes);
     compare_indexes(changes, path, &b.indexes, &a.indexes, notes);
 }

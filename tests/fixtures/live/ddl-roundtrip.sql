@@ -22,6 +22,7 @@ CREATE TABLE entry (
 CREATE INDEX idx_entry_amount ON entry (amount DESC, id);
 CREATE INDEX idx_entry_memo ON entry (memo(10));
 CREATE INDEX idx_entry_big ON entry (acct_num) WHERE amount > 1000;
+CREATE UNIQUE INDEX uq_entry_memo ON entry (memo DESC, id);
 CREATE TABLE "Ping Pong" (id INT PRIMARY KEY, other INT);
 CREATE TABLE pong (id INT PRIMARY KEY, other INT);
 ALTER TABLE "Ping Pong" ADD CONSTRAINT fk_ping FOREIGN KEY (other) REFERENCES pong (id);

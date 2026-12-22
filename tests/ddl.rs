@@ -206,3 +206,102 @@ fn cyclic_views_are_reported_not_ordered() {
         )));
     }
 }
+
+#[test]
+fn review_edge_cases_are_exported_or_reported() {
+    use cubrid_schema::model::{Direction, IndexKind};
+    let mut snap = snapshot("dba", CaptureOptions::owners(["alice"]));
+
+    // A unique index with a descending member keeps its order.
+    let child = snap
+        .tables
+        .iter_mut()
+        .find(|t| t.name.name == "child")
+        .unwrap();
+    let uq = child
+        .indexes
+        .iter_mut()
+        .find(|i| i.name == "uq_child_xy")
+        .unwrap();
+    assert_eq!(uq.kind, IndexKind::Unique);
+    uq.keys[0].direction = Direction::Desc;
+    // The parent key is left out, so the foreign key must be too.
+    let parent = snap
+        .tables
+        .iter_mut()
+        .find(|t| t.name.name == "parent")
+        .unwrap();
+    parent.coverage.push(CoverageNote::new(
+        "indexes/pk_parent/keys",
+        "index_keys_incomplete",
+    ));
+    // An unknown table option is reported.
+    let item = snap
+        .tables
+        .iter_mut()
+        .find(|t| t.name.name == "order item")
+        .unwrap();
+    item.reuse_oid = None;
+    // A string literal that looks like a reference is not a dependency.
+    snap.views[0].definition = Some(format!(
+        "{} and [alice.parent].[label] <> '[ghost.table]'",
+        snap.views[0].definition.as_deref().unwrap()
+    ));
+    // A known start value seeds AUTO_INCREMENT.
+    let ai = snap
+        .serials
+        .iter_mut()
+        .find(|s| s.name.name == "child_ai_id")
+        .unwrap();
+    ai.start_value = Some("10".into());
+
+    let ddl = export(&snap);
+    assert!(ddl
+        .statements
+        .iter()
+        .any(|s| s == "CREATE UNIQUE INDEX [uq_child_xy] ON [alice].[child] ([y] DESC, [x])"));
+    assert!(ddl
+        .statements
+        .iter()
+        .any(|s| s.contains("[id] INTEGER AUTO_INCREMENT(10, 1)")));
+    assert!(!ddl.statements.iter().any(|s| s.contains("FOREIGN KEY")));
+    assert!(ddl
+        .statements
+        .iter()
+        .any(|s| s.starts_with("CREATE VIEW [alice].[v_parent]")));
+    let warnings = reasons(&ddl.warnings);
+    for expected in [
+        (
+            "tables/ALICE.child",
+            "indexes/fk_child_parent",
+            "referenced_key_not_exported",
+        ),
+        ("tables/ALICE.order item", "reuse_oid", "reuse_oid_unknown"),
+        (
+            "tables/ALICE.parent",
+            "indexes/pk_parent",
+            "index_keys_incomplete",
+        ),
+    ] {
+        let expected = (
+            expected.0.to_string(),
+            expected.1.to_string(),
+            expected.2.to_string(),
+        );
+        assert!(warnings.contains(&expected), "{expected:?} in {warnings:?}");
+    }
+    assert!(!warnings
+        .iter()
+        .any(|w| w.2 == "auto_increment_seed_from_min_value"));
+}
+
+#[test]
+fn hidden_owners_make_the_export_partial() {
+    let ddl = export(&snapshot("bob", CaptureOptions::default()));
+    assert!(reasons(&ddl.warnings).contains(&(
+        "snapshot".into(),
+        "completeness".into(),
+        "snapshot_coverage_incomplete".into()
+    )));
+    assert!(!ddl.complete);
+}
