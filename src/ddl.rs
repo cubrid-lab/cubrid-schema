@@ -608,6 +608,16 @@ fn referenced_names(definition: &str) -> BTreeSet<QualifiedName> {
                 }
                 code.push(' ');
             }
+            '[' => {
+                // A bracketed identifier may hold an apostrophe; keep it whole.
+                code.push(c);
+                for d in chars.by_ref() {
+                    code.push(d);
+                    if d == ']' {
+                        break;
+                    }
+                }
+            }
             '"' => {
                 code.push(c);
                 for d in chars.by_ref() {

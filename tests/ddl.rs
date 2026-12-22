@@ -330,6 +330,10 @@ fn comments_in_view_definitions_are_skipped() {
     assert!(missing_reference(format!(
         "{original} -- owner's note\n and exists (select 1 from [ghost.table])"
     )));
+    // An apostrophe inside a bracketed identifier is not a string literal.
+    assert!(missing_reference(format!(
+        "{original} and exists (select [owner's id] from [ghost.table])"
+    )));
     // A reference that only appears inside a comment is not a dependency.
     assert!(!missing_reference(format!(
         "{original} /* see [ghost.table] */"

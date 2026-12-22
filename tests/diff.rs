@@ -202,3 +202,21 @@ fn a_changed_table_option_is_drift() {
         [(ChangeKind::Changed, "tables/ALICE.child/reuse_oid")]
     );
 }
+
+#[test]
+fn a_table_option_missing_from_an_older_snapshot_is_indeterminate() {
+    let after = snapshot("alice", CaptureOptions::owners(["alice"]));
+    assert!(after.tables[0].reuse_oid.is_some());
+    let mut before = after.clone();
+    // Snapshots written before the option was recorded leave it out.
+    before.tables[0].reuse_oid = None;
+    let report = diff(&before, &after);
+    assert_eq!(
+        summary(&report.changes),
+        [(ChangeKind::Indeterminate, "tables/ALICE.child/reuse_oid")]
+    );
+    assert_eq!(
+        report.changes[0].reason.as_deref(),
+        Some("reuse_oid_unknown")
+    );
+}
