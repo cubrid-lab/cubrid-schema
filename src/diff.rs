@@ -518,14 +518,26 @@ fn compare_table(changes: &mut Vec<Change>, path: &str, b: &Table, a: &Table, no
         &a.collation,
         notes,
     );
-    field(
-        changes,
-        path,
-        "reuse_oid",
-        &b.reuse_oid,
-        &a.reuse_oid,
-        notes,
-    );
+    if b.reuse_oid != a.reuse_oid && (b.reuse_oid.is_none() || a.reuse_oid.is_none()) {
+        // Older snapshots do not record the option, so a missing value is
+        // unknown rather than a confirmed change.
+        changes.push(Change {
+            kind: ChangeKind::Indeterminate,
+            path: format!("{path}/reuse_oid"),
+            before: Some(to_value(&b.reuse_oid)),
+            after: Some(to_value(&a.reuse_oid)),
+            reason: Some("reuse_oid_unknown".into()),
+        });
+    } else {
+        field(
+            changes,
+            path,
+            "reuse_oid",
+            &b.reuse_oid,
+            &a.reuse_oid,
+            notes,
+        );
+    }
     compare_columns(changes, path, &b.columns, &a.columns, notes);
     compare_indexes(changes, path, &b.indexes, &a.indexes, notes);
 }
