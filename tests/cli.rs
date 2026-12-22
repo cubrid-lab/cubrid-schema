@@ -139,3 +139,46 @@ fn diff_exit_codes_distinguish_drift_from_unreadable_files() {
     );
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn ddl_exit_code_reflects_partial_output_and_never_needs_a_connection() {
+    use cubrid_schema::catalog::{capture, CaptureOptions};
+    use cubrid_schema::snapshot::Snapshot;
+    let dir = temp_dir("ddl");
+    let mut snap = Snapshot::from_capture(
+        capture(
+            &mut support::RecordedSource::new("cubrid-11.4.7", "dba"),
+            &CaptureOptions::owners(["alice"]),
+        )
+        .unwrap(),
+        "2026-12-22T00:00:00Z",
+    );
+    let partial = write_snapshot(&dir, "partial.json", &snap);
+    snap.tables.retain(|t| t.name.name == "order item");
+    snap.views.clear();
+    snap.serials.clear();
+    let complete = write_snapshot(&dir, "complete.json", &snap);
+
+    let run = |path: &std::path::Path, format: &str| {
+        bin()
+            .args(["ddl", "--format", format])
+            .arg(path)
+            .env_remove("CUBRID_SCHEMA_DSN")
+            .output()
+            .unwrap()
+    };
+    let out = run(&complete, "sql");
+    assert_eq!(out.status.code(), Some(0));
+    let sql = String::from_utf8_lossy(&out.stdout);
+    assert!(sql.contains("CREATE TABLE [alice].[order item]"), "{sql}");
+    assert!(!sql.contains("cubrid-schema:warning"));
+
+    let out = run(&partial, "json");
+    assert_eq!(out.status.code(), Some(3));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["format"], "cubrid-schema.ddl");
+    assert_eq!(json["complete"], false);
+    assert!(!json["warnings"].as_array().unwrap().is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unsupported_index_expression"));
+    std::fs::remove_dir_all(&dir).ok();
+}

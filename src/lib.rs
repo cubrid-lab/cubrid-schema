@@ -8,6 +8,7 @@
 #![warn(missing_docs)]
 
 pub mod catalog;
+pub mod ddl;
 pub mod diff;
 pub mod exit;
 pub mod model;

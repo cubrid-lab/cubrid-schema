@@ -42,6 +42,15 @@ observed is `indeterminate` when it differs. Column order compares the
 relative order of columns present on both sides, so adding a column is one
 change. `--format text` prints one `kind path (reason)` line per change.
 
+## DDL export
+
+`cubrid-schema ddl snapshot.json` prints a SQL script; `--format json` prints
+`{"format": "cubrid-schema.ddl", "format_version": 1, "complete": ..., "statements": [...], "warnings": [...]}`.
+Each warning has `object` (a snapshot path), `part` and `reason`. In SQL
+output the same warnings appear first as `-- cubrid-schema:warning {json}`
+lines. The tool never connects to a database for this command and never
+executes the output. See [research 0002](research/0002-ddl-export.md).
+
 ## Exit codes
 
 | Code | `capture` | `diff` |
@@ -50,6 +59,8 @@ change. `--format text` prints one `kind path (reason)` line per change.
 | 1 | | Confirmed drift |
 | 2 | Input or execution failure | Unreadable or incompatible input |
 | 3 | Snapshot written, coverage incomplete | Indeterminate differences |
+
+`ddl` exits 0 for a complete export, 3 when parts were left out or approximated, and 2 for an unreadable snapshot.
 
 Errors precede incomplete coverage, which precedes drift. JSON goes to stdout
 (or `--output`); explanations go to stderr.

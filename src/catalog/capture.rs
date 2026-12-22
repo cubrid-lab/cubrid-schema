@@ -111,6 +111,7 @@ pub fn capture(
                 name,
                 columns: Vec::new(),
                 collation,
+                reuse_oid: row.yes_no("is_reuse_oid_class"),
                 indexes: Vec::new(),
                 coverage,
             },
