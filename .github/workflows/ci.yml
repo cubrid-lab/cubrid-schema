@@ -37,6 +37,33 @@ jobs:
       - name: Library without the live driver
         run: cargo test --no-default-features
 
+  msrv:
+    name: MSRV 1.75 (library, consumer, CLI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.75"
+      - name: Build and test with the declared rust-version
+        run: cargo test --locked --all-targets
+      - name: Downstream consumer without the live driver
+        run: |
+          cargo build --locked --manifest-path ci/consumer/Cargo.toml
+          ci/consumer/target/debug/cubrid-schema-consumer \
+            tests/fixtures/snapshots/v1/owner-alice.json \
+            tests/fixtures/snapshots/v1/reader-bob.json
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Public API docs build without warnings
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps --lib
+
   live:
     name: live (CUBRID ${{ matrix.cubrid }})
     runs-on: ubuntu-latest

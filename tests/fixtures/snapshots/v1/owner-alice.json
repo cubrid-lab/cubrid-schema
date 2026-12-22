@@ -1,0 +1,519 @@
+{
+  "format": "cubrid-schema.snapshot",
+  "format_version": 1,
+  "capture": {
+    "captured_at": "2026-12-22T00:00:00Z",
+    "tool_version": "0.0.0",
+    "server_version": "11.4.7.1995",
+    "reader": {
+      "user": "ALICE",
+      "is_dba": false
+    }
+  },
+  "excluded_from_comparison": [
+    "capture",
+    "serials[].operational"
+  ],
+  "scope": {
+    "kind": "owners",
+    "owners": [
+      "ALICE"
+    ]
+  },
+  "completeness": {
+    "complete": false,
+    "owners": [
+      {
+        "owner": "ALICE",
+        "families": {
+          "table": {
+            "visibility": "complete"
+          },
+          "view": {
+            "visibility": "complete"
+          },
+          "serial": {
+            "visibility": "complete"
+          }
+        }
+      }
+    ],
+    "unobservable": [
+      "serial.start_value"
+    ],
+    "unsupported_families": [
+      "partition",
+      "trigger",
+      "synonym",
+      "stored_procedure",
+      "method",
+      "grant"
+    ],
+    "capture_consistency": "unknown"
+  },
+  "tables": [
+    {
+      "name": {
+        "owner": "ALICE",
+        "name": "child"
+      },
+      "columns": [
+        {
+          "name": "id",
+          "ordinal": 0,
+          "data_type": {
+            "name": "INTEGER",
+            "precision": 10,
+            "scale": 0
+          },
+          "nullable": false,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "y",
+          "ordinal": 1,
+          "data_type": {
+            "name": "STRING",
+            "precision": 20,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": false,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "x",
+          "ordinal": 2,
+          "data_type": {
+            "name": "INTEGER",
+            "precision": 10,
+            "scale": 0
+          },
+          "nullable": false,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "qty",
+          "ordinal": 3,
+          "data_type": {
+            "name": "SHORT",
+            "precision": 5,
+            "scale": 0
+          },
+          "nullable": true,
+          "default": {
+            "state": "catalog_text",
+            "text": "1"
+          }
+        },
+        {
+          "name": "descr",
+          "ordinal": 4,
+          "data_type": {
+            "name": "STRING",
+            "precision": 50,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": true,
+          "default": {
+            "state": "none"
+          }
+        }
+      ],
+      "collation": "iso88591_bin",
+      "reuse_oid": true,
+      "indexes": [
+        {
+          "name": "fk_child_parent",
+          "kind": "foreign_key",
+          "keys": [
+            {
+              "position": 0,
+              "column": "x",
+              "direction": "asc"
+            },
+            {
+              "position": 1,
+              "column": "y",
+              "direction": "asc"
+            }
+          ],
+          "reverse": false,
+          "references": {
+            "table": {
+              "owner": "ALICE",
+              "name": "parent"
+            },
+            "columns": [
+              "a",
+              "b"
+            ],
+            "on_delete": "CASCADE",
+            "on_update": "RESTRICT"
+          }
+        },
+        {
+          "name": "idx_child_filtered",
+          "kind": "index",
+          "keys": [
+            {
+              "position": 0,
+              "column": "qty",
+              "direction": "asc"
+            }
+          ],
+          "reverse": false,
+          "filter": "[alice.child].qty>10"
+        },
+        {
+          "name": "idx_child_lower",
+          "kind": "index",
+          "keys": [
+            {
+              "position": 0,
+              "expression": "lower([alice.child].[y])",
+              "direction": "asc"
+            }
+          ],
+          "reverse": false
+        },
+        {
+          "name": "idx_child_prefix",
+          "kind": "index",
+          "keys": [
+            {
+              "position": 0,
+              "column": "descr",
+              "direction": "asc",
+              "prefix_length": 5
+            }
+          ],
+          "reverse": false
+        },
+        {
+          "name": "idx_child_qty_desc",
+          "kind": "index",
+          "keys": [
+            {
+              "position": 0,
+              "column": "qty",
+              "direction": "desc"
+            },
+            {
+              "position": 1,
+              "column": "id",
+              "direction": "asc"
+            }
+          ],
+          "reverse": false
+        },
+        {
+          "name": "pk_child_id",
+          "kind": "primary_key",
+          "keys": [
+            {
+              "position": 0,
+              "column": "id",
+              "direction": "asc"
+            }
+          ],
+          "reverse": false
+        },
+        {
+          "name": "uq_child_xy",
+          "kind": "unique",
+          "keys": [
+            {
+              "position": 0,
+              "column": "y",
+              "direction": "asc"
+            },
+            {
+              "position": 1,
+              "column": "x",
+              "direction": "asc"
+            }
+          ],
+          "reverse": false
+        }
+      ],
+      "coverage": [
+        {
+          "path": "indexes/idx_child_lower/keys/0",
+          "reason": "unsupported_index_expression"
+        }
+      ]
+    },
+    {
+      "name": {
+        "owner": "ALICE",
+        "name": "order item"
+      },
+      "columns": [
+        {
+          "name": "select",
+          "ordinal": 0,
+          "data_type": {
+            "name": "INTEGER",
+            "precision": 10,
+            "scale": 0
+          },
+          "nullable": true,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "mixed case",
+          "ordinal": 1,
+          "data_type": {
+            "name": "CHAR",
+            "precision": 3,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": true,
+          "default": {
+            "state": "catalog_text",
+            "text": "abc"
+          }
+        },
+        {
+          "name": "id",
+          "ordinal": 2,
+          "data_type": {
+            "name": "BIGINT",
+            "precision": 19,
+            "scale": 0
+          },
+          "nullable": false,
+          "default": {
+            "state": "none"
+          }
+        }
+      ],
+      "collation": "iso88591_bin",
+      "reuse_oid": true,
+      "indexes": []
+    },
+    {
+      "name": {
+        "owner": "ALICE",
+        "name": "parent"
+      },
+      "columns": [
+        {
+          "name": "a",
+          "ordinal": 0,
+          "data_type": {
+            "name": "INTEGER",
+            "precision": 10,
+            "scale": 0
+          },
+          "nullable": false,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "b",
+          "ordinal": 1,
+          "data_type": {
+            "name": "STRING",
+            "precision": 20,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": false,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "label",
+          "ordinal": 2,
+          "data_type": {
+            "name": "STRING",
+            "precision": 100,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": true,
+          "default": {
+            "state": "catalog_text",
+            "text": "none"
+          }
+        },
+        {
+          "name": "note",
+          "ordinal": 3,
+          "data_type": {
+            "name": "STRING",
+            "precision": 50,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": true,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "created",
+          "ordinal": 4,
+          "data_type": {
+            "name": "DATETIME",
+            "precision": 23,
+            "scale": 3
+          },
+          "nullable": true,
+          "default": {
+            "state": "catalog_text",
+            "text": "SYS_DATETIME"
+          }
+        },
+        {
+          "name": "amount",
+          "ordinal": 5,
+          "data_type": {
+            "name": "NUMERIC",
+            "precision": 12,
+            "scale": 3
+          },
+          "nullable": true,
+          "default": {
+            "state": "none"
+          }
+        }
+      ],
+      "collation": "iso88591_bin",
+      "reuse_oid": true,
+      "indexes": [
+        {
+          "name": "pk_parent",
+          "kind": "primary_key",
+          "keys": [
+            {
+              "position": 0,
+              "column": "a",
+              "direction": "asc"
+            },
+            {
+              "position": 1,
+              "column": "b",
+              "direction": "asc"
+            }
+          ],
+          "reverse": false
+        }
+      ]
+    }
+  ],
+  "views": [
+    {
+      "name": {
+        "owner": "ALICE",
+        "name": "v_parent"
+      },
+      "columns": [
+        {
+          "name": "a",
+          "ordinal": 0,
+          "data_type": {
+            "name": "INTEGER",
+            "precision": 10,
+            "scale": 0
+          },
+          "nullable": true,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "b",
+          "ordinal": 1,
+          "data_type": {
+            "name": "STRING",
+            "precision": 20,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": true,
+          "default": {
+            "state": "none"
+          }
+        },
+        {
+          "name": "label",
+          "ordinal": 2,
+          "data_type": {
+            "name": "STRING",
+            "precision": 100,
+            "scale": 0,
+            "charset": "iso88591",
+            "collation": "iso88591_bin"
+          },
+          "nullable": true,
+          "default": {
+            "state": "catalog_text",
+            "text": "none"
+          }
+        }
+      ],
+      "definition": "select [alice.parent].[a], [alice.parent].[b], [alice.parent].[label] from [alice.parent] [alice.parent] where [alice.parent].[a]>0"
+    }
+  ],
+  "serials": [
+    {
+      "name": {
+        "owner": "ALICE",
+        "name": "child_ai_id"
+      },
+      "increment": "1",
+      "min_value": "1",
+      "max_value": "2147483647",
+      "cycle": false,
+      "cache": 0,
+      "auto_increment": {
+        "table": {
+          "owner": "ALICE",
+          "name": "child"
+        },
+        "column": "id"
+      },
+      "operational": {
+        "current_value": "1",
+        "started": false
+      }
+    },
+    {
+      "name": {
+        "owner": "ALICE",
+        "name": "s_alice"
+      },
+      "increment": "5",
+      "min_value": "100",
+      "max_value": "10000",
+      "cycle": false,
+      "cache": 10,
+      "operational": {
+        "current_value": "100",
+        "started": false
+      }
+    }
+  ]
+}
