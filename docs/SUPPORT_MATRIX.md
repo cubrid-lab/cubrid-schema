@@ -35,7 +35,7 @@ crate cannot be published to crates.io until it is.
 | OS | x86-64 | ARM64 |
 |---|---|---|
 | Linux (`*-unknown-linux-musl`, static) | **Verified on a clean host**: capture, diff and DDL ran from the archive's binary in Rocky Linux 8.10 (glibc 2.28, no Rust) against CUBRID 11.4.7 on 2026-12-22; CI job `clean host` repeats it | Built and smoke-tested offline in CI (`ubuntu-24.04-arm`) |
-| macOS | Cross-built only, not executed | Built and smoke-tested offline in CI (`macos-latest`) |
+| macOS | Not yet built: the workflow job is defined (cross-built on `macos-latest`, not executed), but no hosted macOS runner picked it up on 2026-12-22 | Not yet built: same job, runner unavailable on 2026-12-22 |
 | Windows (`*-pc-windows-msvc`) | Built and smoke-tested offline in CI (`windows-latest`) | Built and smoke-tested offline in CI (`windows-11-arm`) |
 
 "Smoke-tested offline" means `--version`, `diff` and `ddl` on the stored v1
