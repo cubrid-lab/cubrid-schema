@@ -295,6 +295,9 @@ pub struct Table {
     /// Table collation, when reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collation: Option<String>,
+    /// `REUSE_OID` table option, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse_oid: Option<bool>,
     /// Keys and indexes, sorted by name.
     #[serde(default)]
     pub indexes: Vec<Index>,

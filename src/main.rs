@@ -40,6 +40,15 @@ enum Command {
         #[arg(long, short, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+    /// Write reviewable DDL for a snapshot. Never connects to a database and
+    /// never executes the DDL.
+    Ddl {
+        /// Snapshot file.
+        snapshot: PathBuf,
+        /// Output format on stdout.
+        #[arg(long, value_enum, default_value = "sql")]
+        format: DdlFormat,
+    },
     /// Compare two snapshot files offline. Never connects to a database.
     Diff {
         /// Earlier snapshot.
@@ -50,6 +59,14 @@ enum Command {
         #[arg(long, value_enum, default_value = "json")]
         format: Format,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum DdlFormat {
+    /// SQL script; warnings are `-- cubrid-schema:warning {json}` comments.
+    Sql,
+    /// Statements and warnings as JSON.
+    Json,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -73,6 +90,7 @@ fn main() -> ExitCode {
             after,
             format,
         } => run_diff(&before, &after, format),
+        Command::Ddl { snapshot, format } => run_ddl(&snapshot, format),
     };
     ExitCode::from(status.code())
 }
@@ -198,13 +216,13 @@ fn read_snapshot(path: &std::path::Path) -> Result<Snapshot, Status> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         fail(
             format!("cannot read {}: {e}", path.display()),
-            "Check the path; no comparison was made.",
+            "Check the path; nothing was produced.",
         )
     })?;
     Snapshot::from_json(&text).map_err(|e| {
         fail(
             format!("{}: {e}", path.display()),
-            "Pass two files written by `cubrid-schema capture`; no comparison was made.",
+            "Pass a file written by `cubrid-schema capture`; nothing was produced.",
         )
     })
 }
@@ -251,4 +269,34 @@ fn run_diff(before: &std::path::Path, after: &std::path::Path, format: Format) -
         ),
     }
     report.status()
+}
+
+fn run_ddl(path: &std::path::Path, format: DdlFormat) -> Status {
+    let snapshot = match read_snapshot(path) {
+        Ok(s) => s,
+        Err(status) => return status,
+    };
+    let export = cubrid_schema::ddl::export(&snapshot);
+    let out = match format {
+        DdlFormat::Sql => export.to_sql(),
+        DdlFormat::Json => serde_json::to_string_pretty(&export).expect("export serializes") + "\n",
+    };
+    if let Err(e) = std::io::stdout().lock().write_all(out.as_bytes()) {
+        return fail(e, "The DDL could not be written.");
+    }
+    eprintln!("{} statements exported.", export.statements.len());
+    if export.complete {
+        return Status::Ok;
+    }
+    eprintln!("The export is partial; these parts were left out or approximated:");
+    for w in &export.warnings {
+        let part = if w.part.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", w.part)
+        };
+        eprintln!("  {}{}: {}", w.object, part, w.reason);
+    }
+    eprintln!("Review the warnings before using the DDL; capture as the owner or a DBA member to reduce them.");
+    Status::Incomplete
 }

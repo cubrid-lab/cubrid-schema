@@ -12,11 +12,12 @@ use cubrid_client::Client;
 use cubrid_schema::catalog::{capture, CaptureOptions, LiveSource};
 use std::sync::Once;
 
-const USERS: [(&str, &str); 4] = [
+const USERS: [(&str, &str); 5] = [
     ("dba", ""),
     ("alice", "alicepw"),
     ("bob", "bobpw"),
     ("carol", "carolpw"),
+    ("erin", "erinpw"),
 ];
 
 fn server() -> Option<String> {
@@ -283,4 +284,119 @@ fn cli_diff_on_live_captures_reports_drift_and_lost_visibility() {
     );
     assert!(!text.contains("removed"), "{text}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Drop every object erin owns: views first, then tables with their
+/// constraints, then standalone serials.
+fn drop_erin_objects(server: &str) {
+    let mut client = Client::connect(&dsn(server, "erin")).expect("connect as erin");
+    let classes = client
+        .query(
+            "SELECT class_name, class_type FROM db_class WHERE owner_name = 'ERIN' AND is_system_class = 'NO'",
+            &[],
+        )
+        .expect("list erin classes");
+    let mut views = Vec::new();
+    let mut tables = Vec::new();
+    for row in &classes.rows {
+        let name = row[0].to_string();
+        if row[1].to_string() == "VCLASS" {
+            views.push(name);
+        } else {
+            tables.push(name);
+        }
+    }
+    for view in views {
+        client
+            .execute(&format!("DROP VIEW [{view}]"), &[])
+            .expect("drop view");
+    }
+    for table in tables {
+        client
+            .execute(&format!("DROP TABLE [{table}] CASCADE CONSTRAINTS"), &[])
+            .expect("drop table");
+    }
+    client
+        .execute("DROP SERIAL IF EXISTS s_erin", &[])
+        .expect("drop serial");
+    client.close().ok();
+}
+
+#[test]
+fn exported_ddl_recreates_an_equivalent_schema() {
+    use cubrid_schema::ddl::{export, Warning};
+    use cubrid_schema::diff::{diff, Outcome};
+    use cubrid_schema::snapshot::Snapshot;
+    let Some(server) = fixture_server() else {
+        return;
+    };
+    let _guard = SERIALS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut client = Client::connect(&dsn(&server, "dba")).expect("connect");
+    let exists = client
+        .query("SELECT name FROM db_user WHERE name = 'ERIN'", &[])
+        .expect("db_user")
+        .len()
+        == 1;
+    if !exists {
+        client
+            .execute("CREATE USER erin PASSWORD 'erinpw'", &[])
+            .expect("create erin");
+    }
+    client.close().ok();
+    drop_erin_objects(&server);
+    run_file(&server, "erin", "ddl-roundtrip.sql");
+
+    let options = CaptureOptions::owners(["erin"]);
+    let snap = |server: &str| {
+        let mut live = LiveSource::connect(&dsn(server, "dba")).expect("connect");
+        let capture = capture(&mut live, &options).expect("capture");
+        live.close().ok();
+        Snapshot::from_capture(capture, "2026-12-22T00:00:00Z")
+    };
+    let original = snap(&server);
+    assert!(original.completeness.complete, "dba sees all of erin");
+    let ddl = export(&original);
+    let warning = |object: &str, part: &str, reason: &str| Warning {
+        object: object.into(),
+        part: part.into(),
+        reason: reason.into(),
+    };
+    assert_eq!(
+        ddl.warnings,
+        [
+            warning(
+                "serials/ERIN.s_erin",
+                "start_value",
+                "serial_start_value_unobservable"
+            ),
+            warning(
+                "tables/ERIN.entry",
+                "columns/id",
+                "auto_increment_seed_from_min_value"
+            ),
+        ]
+    );
+    assert!(
+        ddl.statements
+            .iter()
+            .all(|s| !s.contains("DROP ") && !s.contains("INSERT ")),
+        "export only creates"
+    );
+
+    drop_erin_objects(&server);
+    let mut client = Client::connect(&dsn(&server, "dba")).expect("connect");
+    for statement in &ddl.statements {
+        client
+            .execute(statement, &[])
+            .unwrap_or_else(|e| panic!("{statement}: {e}"));
+    }
+    client.close().ok();
+
+    let recreated = snap(&server);
+    let report = diff(&original, &recreated);
+    assert_eq!(report.outcome, Outcome::Equivalent, "{:#?}", report.changes);
+    assert!(
+        original.equivalent(&recreated),
+        "structure and coverage match"
+    );
 }
