@@ -1,0 +1,7 @@
+{
+"sql": "SHOW CREATE TABLE [ALICE].[order item]",
+"columns": ["TABLE","CREATE TABLE"],
+"rows": [
+["alice.order item","CREATE TABLE [order item] ([select] INTEGER, [mixed case] CHARACTER(3) DEFAULT 'abc', [id] BIGINT NOT NULL) REUSE_OID, COLLATE iso88591_bin"]
+]
+}

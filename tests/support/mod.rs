@@ -89,6 +89,17 @@ impl RecordedSource {
 
 impl CatalogSource for RecordedSource {
     fn fetch(&mut self, query: &CatalogQuery) -> Result<Rows, SourceError> {
+        let recorded = self
+            .dir
+            .join(format!("{}.json", query.fixture_name()))
+            .exists();
+        if !recorded && !self.overrides.iter().any(|(q, _)| q == query) {
+            // The server refused or the recording has no such query.
+            return Err(SourceError {
+                query: query.clone(),
+                message: "not recorded".into(),
+            });
+        }
         Ok(self.rows(query))
     }
 }

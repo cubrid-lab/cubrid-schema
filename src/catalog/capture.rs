@@ -1,7 +1,9 @@
-use super::{CaptureError, CatalogQuery, CatalogSource, Field, Row};
+use super::show_create;
+use super::{is_bracketable, CaptureError, CatalogQuery, CatalogSource, Field, Row};
 use crate::model::{
-    Capture, Column, ColumnDefault, CoverageNote, DataType, Family, FamilyCoverage, OwnerCoverage,
-    OwnerScope, QualifiedName, Reader, Table, Visibility,
+    Capture, Column, ColumnDefault, CoverageNote, DataType, Direction, Family, FamilyCoverage,
+    ForeignKeyTarget, Index, IndexKey, IndexKind, OwnerCoverage, OwnerScope, QualifiedName, Reader,
+    Table, Visibility,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +12,17 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) const REASON_PRIVILEGE_FILTERED: &str = "privilege_filtered";
 /// Reason code: a catalog column is absent on this server version.
 pub(crate) const REASON_CATALOG_FIELD_MISSING: &str = "catalog_field_missing";
+/// Reason code: a foreign key references an object the reader cannot see.
+pub(crate) const REASON_REFERENCED_NOT_VISIBLE: &str = "referenced_object_not_visible";
+/// Reason code: an index key member is an expression this tool does not
+/// interpret; its text is kept verbatim.
+pub(crate) const REASON_UNSUPPORTED_INDEX_EXPRESSION: &str = "unsupported_index_expression";
+/// Reason code: fewer key members were readable than `key_count` reports.
+pub(crate) const REASON_INDEX_KEYS_INCOMPLETE: &str = "index_keys_incomplete";
+/// Reason code: `SHOW CREATE TABLE` failed or the name cannot be quoted.
+pub(crate) const REASON_SHOW_CREATE_UNAVAILABLE: &str = "show_create_table_unavailable";
+/// Reason code: the foreign-key clause could not be read.
+pub(crate) const REASON_FOREIGN_KEY_UNPARSED: &str = "foreign_key_target_unparsed";
 
 /// What to capture.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,9 +69,11 @@ pub fn capture(
         .and_then(|r| r.text("server_version").map(str::to_string));
 
     let classes = source.fetch(&CatalogQuery::Classes)?;
+    let mut visible: BTreeSet<QualifiedName> = BTreeSet::new();
     let mut tables: BTreeMap<QualifiedName, Table> = BTreeMap::new();
     for row in classes.iter() {
         let name = qualified(&row, "owner_name", "class_name")?;
+        visible.insert(name.clone());
         if !options.includes(&name.owner) {
             continue;
         }
@@ -80,6 +95,7 @@ pub fn capture(
                 name,
                 columns: Vec::new(),
                 collation,
+                indexes: Vec::new(),
                 coverage,
             },
         );
@@ -102,11 +118,14 @@ pub fn capture(
         table.columns.push(column);
     }
 
+    read_indexes(source, &mut tables, &visible)?;
+
     let mut tables: Vec<Table> = tables.into_values().collect();
     for table in &mut tables {
         table
             .columns
             .sort_by(|a, b| a.ordinal.cmp(&b.ordinal).then(a.name.cmp(&b.name)));
+        table.indexes.sort_by(|a, b| a.name.cmp(&b.name));
         table.coverage.sort();
         table.coverage.dedup();
     }
@@ -254,4 +273,185 @@ fn read_column(row: &Row<'_>) -> Result<(Column, Vec<CoverageNote>), CaptureErro
         inherited_from,
     };
     Ok((column, notes))
+}
+
+fn read_indexes(
+    source: &mut dyn CatalogSource,
+    tables: &mut BTreeMap<QualifiedName, Table>,
+    visible: &BTreeSet<QualifiedName>,
+) -> Result<(), CaptureError> {
+    // (table, index name) -> (index, key_count)
+    let mut indexes: BTreeMap<(QualifiedName, String), (Index, Option<i64>)> = BTreeMap::new();
+    for row in source.fetch(&CatalogQuery::Indexes)?.iter() {
+        let table_name = qualified(&row, "owner_name", "class_name")?;
+        let Some(table) = tables.get_mut(&table_name) else {
+            continue;
+        };
+        let name = row
+            .text("index_name")
+            .ok_or_else(|| CaptureError::Unexpected("db_index row without index_name".into()))?
+            .to_string();
+        for field in ["is_primary_key", "is_foreign_key", "is_unique"] {
+            if row.get(field) == Field::Missing {
+                table.coverage.push(CoverageNote::new(
+                    format!("indexes/{name}/kind"),
+                    REASON_CATALOG_FIELD_MISSING,
+                ));
+            }
+        }
+        let kind = if row.yes_no("is_primary_key") == Some(true) {
+            IndexKind::PrimaryKey
+        } else if row.yes_no("is_foreign_key") == Some(true) {
+            IndexKind::ForeignKey
+        } else if row.yes_no("is_unique") == Some(true) {
+            IndexKind::Unique
+        } else {
+            IndexKind::Index
+        };
+        let index = Index {
+            name: name.clone(),
+            kind,
+            keys: Vec::new(),
+            reverse: row.yes_no("is_reverse"),
+            filter: row.text("filter_expression").map(str::to_string),
+            references: None,
+        };
+        indexes.insert((table_name, name), (index, row.int("key_count")));
+    }
+
+    for row in source.fetch(&CatalogQuery::IndexKeys)?.iter() {
+        let table_name = qualified(&row, "owner_name", "class_name")?;
+        let Some(index_name) = row.text("index_name") else {
+            continue;
+        };
+        let Some((index, _)) = indexes.get_mut(&(table_name.clone(), index_name.to_string()))
+        else {
+            continue;
+        };
+        let Some(position) = row.int("key_order") else {
+            continue;
+        };
+        let expression = row
+            .text("func")
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty());
+        if expression.is_some() {
+            if let Some(table) = tables.get_mut(&table_name) {
+                table.coverage.push(CoverageNote::new(
+                    format!("indexes/{index_name}/keys/{position}"),
+                    REASON_UNSUPPORTED_INDEX_EXPRESSION,
+                ));
+            }
+        }
+        let direction = match row.text("asc_desc") {
+            Some(d) if d.eq_ignore_ascii_case("ASC") => Direction::Asc,
+            Some(d) if d.eq_ignore_ascii_case("DESC") => Direction::Desc,
+            _ => Direction::Unknown,
+        };
+        index.keys.push(IndexKey {
+            position,
+            column: row.text("key_attr_name").map(str::to_string),
+            expression,
+            direction,
+            prefix_length: row.int("key_prefix_length").filter(|&p| p > 0),
+        });
+    }
+
+    let mut with_foreign_keys: BTreeSet<QualifiedName> = BTreeSet::new();
+    for ((table_name, name), (mut index, key_count)) in indexes {
+        index.keys.sort_by_key(|k| k.position);
+        let table = tables
+            .get_mut(&table_name)
+            .expect("index of a captured table");
+        if key_count.is_some_and(|n| n != index.keys.len() as i64) {
+            table.coverage.push(CoverageNote::new(
+                format!("indexes/{name}/keys"),
+                REASON_INDEX_KEYS_INCOMPLETE,
+            ));
+        }
+        if index.kind == IndexKind::ForeignKey {
+            with_foreign_keys.insert(table_name.clone());
+        }
+        table.indexes.push(index);
+    }
+
+    for table_name in with_foreign_keys {
+        let table = tables.get_mut(&table_name).expect("captured table");
+        resolve_foreign_keys(source, table, visible);
+    }
+    Ok(())
+}
+
+/// Fill foreign-key targets from `SHOW CREATE TABLE`. Failures become
+/// coverage notes on the table, never capture errors.
+fn resolve_foreign_keys(
+    source: &mut dyn CatalogSource,
+    table: &mut Table,
+    visible: &BTreeSet<QualifiedName>,
+) {
+    let fk_names: Vec<String> = table
+        .indexes
+        .iter()
+        .filter(|i| i.kind == IndexKind::ForeignKey)
+        .map(|i| i.name.clone())
+        .collect();
+    let unavailable = |table: &mut Table| {
+        for name in &fk_names {
+            table.coverage.push(CoverageNote::new(
+                format!("indexes/{name}/references"),
+                REASON_SHOW_CREATE_UNAVAILABLE,
+            ));
+        }
+    };
+    if !is_bracketable(&table.name.owner) || !is_bracketable(&table.name.name) {
+        unavailable(table);
+        return;
+    }
+    let ddl = source
+        .fetch(&CatalogQuery::ShowCreateTable(table.name.clone()))
+        .ok()
+        .and_then(|rows| {
+            rows.iter()
+                .next()
+                .and_then(|r| r.text("CREATE TABLE").map(str::to_string))
+        });
+    let Some(ddl) = ddl else {
+        unavailable(table);
+        return;
+    };
+    let (parsed, _) = show_create::foreign_keys(&ddl);
+    let mut notes = Vec::new();
+    for index in table
+        .indexes
+        .iter_mut()
+        .filter(|i| i.kind == IndexKind::ForeignKey)
+    {
+        let path = format!("indexes/{}/references", index.name);
+        let key_columns: Vec<Option<&str>> =
+            index.keys.iter().map(|k| k.column.as_deref()).collect();
+        let found = parsed.iter().find(|fk| {
+            fk.name == index.name
+                && key_columns
+                    == fk
+                        .columns
+                        .iter()
+                        .map(|c| Some(c.as_str()))
+                        .collect::<Vec<_>>()
+        });
+        match found {
+            None => notes.push(CoverageNote::new(path, REASON_FOREIGN_KEY_UNPARSED)),
+            Some(fk) => {
+                if !visible.contains(&fk.target) {
+                    notes.push(CoverageNote::new(path, REASON_REFERENCED_NOT_VISIBLE));
+                }
+                index.references = Some(ForeignKeyTarget {
+                    table: fk.target.clone(),
+                    columns: fk.target_columns.clone(),
+                    on_delete: fk.on_delete.clone(),
+                    on_update: fk.on_update.clone(),
+                });
+            }
+        }
+    }
+    table.coverage.extend(notes);
 }

@@ -1,0 +1,15 @@
+{
+"sql": "SELECT v.* FROM db_index v WHERE EXISTS (SELECT 1 FROM db_class c WHERE c.class_name = v.class_name AND c.owner_name = v.owner_name AND c.is_system_class = 'NO')",
+"columns": ["index_name","is_unique","is_reverse","class_name","owner_name","key_count","is_primary_key","is_foreign_key","filter_expression","have_function","comment","status"],
+"rows": [
+["pk_parent","YES","NO","parent","ALICE",2,"YES","NO",null,"NO",null,"NORMAL INDEX"],
+["pk_child_id","YES","NO","child","ALICE",1,"YES","NO",null,"NO",null,"NORMAL INDEX"],
+["uq_child_xy","YES","NO","child","ALICE",2,"NO","NO",null,"NO",null,"NORMAL INDEX"],
+["idx_child_qty_desc","NO","NO","child","ALICE",2,"NO","NO",null,"NO",null,"NORMAL INDEX"],
+["idx_child_lower","NO","NO","child","ALICE",1,"NO","NO",null,"YES",null,"NORMAL INDEX"],
+["idx_child_filtered","NO","NO","child","ALICE",1,"NO","NO","[alice.child].qty>10","NO",null,"NORMAL INDEX"],
+["idx_child_prefix","NO","NO","child","ALICE",1,"NO","NO",null,"NO",null,"NORMAL INDEX"],
+["fk_child_parent","NO","NO","child","ALICE",2,"NO","YES",null,"NO",null,"NORMAL INDEX"],
+["pk_secret_id","YES","NO","secret","CAROL",1,"YES","NO",null,"NO",null,"NORMAL INDEX"]
+]
+}

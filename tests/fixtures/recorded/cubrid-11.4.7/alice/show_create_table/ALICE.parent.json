@@ -1,0 +1,7 @@
+{
+"sql": "SHOW CREATE TABLE [ALICE].[parent]",
+"columns": ["TABLE","CREATE TABLE"],
+"rows": [
+["alice.parent","CREATE TABLE [parent] ([a] INTEGER NOT NULL, [b] CHARACTER VARYING(20) NOT NULL, [label] CHARACTER VARYING(100) DEFAULT 'none', [note] CHARACTER VARYING(50), [created] DATETIME DEFAULT SYS_DATETIME, [amount] NUMERIC(12,3),  CONSTRAINT [pk_parent] PRIMARY KEY  ([a], [b])) REUSE_OID, COLLATE iso88591_bin"]
+]
+}

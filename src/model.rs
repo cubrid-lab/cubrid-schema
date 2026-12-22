@@ -182,6 +182,105 @@ pub struct Column {
     pub inherited_from: Option<QualifiedName>,
 }
 
+/// What an index enforces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IndexKind {
+    /// Primary key.
+    PrimaryKey,
+    /// Unique key or unique index. `db_index` does not tell them apart.
+    Unique,
+    /// Foreign key.
+    ForeignKey,
+    /// Non-unique index.
+    Index,
+}
+
+/// Sort direction of an index key member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    /// Ascending.
+    Asc,
+    /// Descending.
+    Desc,
+    /// Not reported.
+    Unknown,
+}
+
+/// One member of an index key, in key order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexKey {
+    /// Zero-based position in the key (`key_order`).
+    pub position: i64,
+    /// Column name, or `None` for an expression member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    /// Expression text of a function-based member, verbatim (trimmed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    /// Sort direction.
+    pub direction: Direction,
+    /// Prefix length of a prefix index member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_length: Option<i64>,
+}
+
+/// Referential action of a foreign key, as reported.
+pub type ReferentialAction = String;
+
+/// Target of a foreign key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForeignKeyTarget {
+    /// Referenced table, owner-qualified.
+    pub table: QualifiedName,
+    /// Referenced columns, paired by position with the key columns.
+    pub columns: Vec<String>,
+    /// `ON DELETE` action, such as `CASCADE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_delete: Option<ReferentialAction>,
+    /// `ON UPDATE` action, such as `RESTRICT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_update: Option<ReferentialAction>,
+}
+
+/// An index or key constraint on a table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Index {
+    /// Index or constraint name.
+    pub name: String,
+    /// What the index enforces.
+    pub kind: IndexKind,
+    /// Key members in key order.
+    pub keys: Vec<IndexKey>,
+    /// Whether the index is a reverse index, when reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+    /// Filter condition of a filtered index, verbatim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
+    /// Foreign-key target. Always `None` for other kinds, and `None` for a
+    /// foreign key whose target could not be read (see the table coverage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub references: Option<ForeignKeyTarget>,
+}
+
+impl Index {
+    /// Key columns paired with referenced columns, in key order. Empty when
+    /// this is not a foreign key or the target is unknown.
+    pub fn column_pairs(&self) -> Vec<(Option<&str>, &str)> {
+        match &self.references {
+            None => Vec::new(),
+            Some(target) => self
+                .keys
+                .iter()
+                .map(|k| k.column.as_deref())
+                .zip(target.columns.iter().map(String::as_str))
+                .collect(),
+        }
+    }
+}
+
 /// A table (`CLASS`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
@@ -192,6 +291,9 @@ pub struct Table {
     /// Table collation, when reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collation: Option<String>,
+    /// Keys and indexes, sorted by name.
+    #[serde(default)]
+    pub indexes: Vec<Index>,
     /// Parts of this table that could not be fully observed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverage: Vec<CoverageNote>,

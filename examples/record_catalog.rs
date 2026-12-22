@@ -9,6 +9,7 @@
 //! contains every visible definition.
 
 use cubrid_schema::catalog::{CatalogQuery, CatalogSource, CatalogValue, LiveSource};
+use cubrid_schema::model::QualifiedName;
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,7 +23,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     std::fs::create_dir_all(&dir)?;
     let mut source = LiveSource::connect(&dsn)?;
-    for query in CatalogQuery::recordable() {
+    let mut queries = CatalogQuery::recordable();
+    // SHOW CREATE TABLE for every visible table, as capture may ask for it.
+    let classes = source.fetch(&CatalogQuery::Classes)?;
+    for row in classes.iter() {
+        if let (Some(owner), Some(name), Some("CLASS")) = (
+            row.text("owner_name"),
+            row.text("class_name"),
+            row.text("class_type"),
+        ) {
+            queries.push(CatalogQuery::ShowCreateTable(QualifiedName::new(
+                owner, name,
+            )));
+        }
+    }
+    for query in queries {
         let rows = source.fetch(&query)?;
         let values: Vec<String> = rows
             .rows
@@ -47,6 +62,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             values.join(",\n")
         );
         let path = dir.join(format!("{}.json", query.fixture_name()));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         std::fs::write(&path, text)?;
         eprintln!("wrote {}", path.display());
     }
