@@ -1,0 +1,3 @@
+CREATE TABLE secret (id INT PRIMARY KEY, val VARCHAR(10));
+CREATE VIEW v_secret AS SELECT id FROM secret;
+CREATE SERIAL s_carol;
