@@ -330,7 +330,7 @@ pub struct AutoIncrementTarget {
 
 /// Mutable serial state. It is operational data: it changes whenever the
 /// serial is used, so comparison and equivalence ignore it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SerialState {
     /// `current_val` as decimal text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -454,10 +454,7 @@ impl Capture {
         let mut copy = self.clone();
         copy.server_version = None;
         for serial in &mut copy.serials {
-            serial.operational = SerialState {
-                current_value: None,
-                started: None,
-            };
+            serial.operational = SerialState::default();
         }
         copy
     }
