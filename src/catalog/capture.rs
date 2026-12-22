@@ -61,6 +61,15 @@ pub fn capture(
     source: &mut dyn CatalogSource,
     options: &CaptureOptions,
 ) -> Result<Capture, CaptureError> {
+    // Callers may fill `owners` directly; apply the case-insensitive
+    // contract here, not only in the constructor.
+    let normalized = CaptureOptions {
+        owners: options
+            .owners
+            .as_ref()
+            .map(|set| set.iter().map(|o| o.to_ascii_uppercase()).collect()),
+    };
+    let options = &normalized;
     let reader = read_reader(source)?;
     let server_version = source
         .fetch(&CatalogQuery::ServerVersion)?
@@ -109,8 +118,14 @@ pub fn capture(
         let Some(table) = tables.get_mut(&key) else {
             continue;
         };
-        if row.text("attr_type").is_some_and(|t| t != "INSTANCE") {
-            // Class and shared attributes are not table columns.
+        if let Some(kind) = row.text("attr_type").filter(|t| *t != "INSTANCE") {
+            // Class and shared attributes are not captured; say so rather
+            // than dropping them silently.
+            let name = row.text("attr_name").unwrap_or_default();
+            table.coverage.push(CoverageNote::new(
+                format!("columns/{name}"),
+                format!("{}_attribute_not_captured", kind.to_ascii_lowercase()),
+            ));
             continue;
         }
         let (column, notes) = read_column(&row)?;
@@ -233,7 +248,18 @@ fn read_column(row: &Row<'_>) -> Result<(Column, Vec<CoverageNote>), CaptureErro
             String::new()
         }
     };
-    for field in ["prec", "scale", "is_nullable", "default_value"] {
+    for field in [
+        "prec",
+        "scale",
+        "is_nullable",
+        "default_value",
+        "charset",
+        "collation",
+        "domain_class_name",
+        "domain_owner_name",
+        "from_class_name",
+        "from_owner_name",
+    ] {
         if row.get(field) == Field::Missing {
             missing(field);
         }
