@@ -80,13 +80,16 @@ fn live_capture_matches_recorded_fixture_for_each_role() {
     for role in ["dba", "alice", "bob"] {
         let mut live = LiveSource::connect(&dsn(&server, role)).expect("connect");
         let mut options = CaptureOptions::owners(["alice", "carol"]);
-        let mut from_server = capture(&mut live, &options).expect("live capture");
+        let from_server = capture(&mut live, &options).expect("live capture");
         let mut recorded = support::RecordedSource::new("cubrid-11.4.7", role);
-        let mut from_fixture = capture(&mut recorded, &options).expect("recorded capture");
-        // The recorded fixture pins one build; compare structure only.
-        from_server.server_version = None;
-        from_fixture.server_version = None;
-        assert_eq!(from_server, from_fixture, "role {role}");
+        let from_fixture = capture(&mut recorded, &options).expect("recorded capture");
+        // The recorded fixture pins one build and other tests use serials;
+        // compare structure only.
+        assert_eq!(
+            from_server.structure(),
+            from_fixture.structure(),
+            "role {role}"
+        );
         options.owners = None;
         let all = capture(&mut live, &options).expect("all-visible capture");
         assert!(
@@ -96,3 +99,72 @@ fn live_capture_matches_recorded_fixture_for_each_role() {
         live.close().ok();
     }
 }
+
+fn serial_state(server: &str) -> Vec<Vec<String>> {
+    let mut client = Client::connect(&dsn(server, "dba")).expect("connect");
+    let rows = client
+        .query(
+            "SELECT s.owner.name, name, current_val, started FROM db_serial s ORDER BY 1, 2",
+            &[],
+        )
+        .expect("db_serial");
+    client.close().ok();
+    rows.rows
+        .iter()
+        .map(|r| r.iter().map(|v| v.to_string()).collect())
+        .collect()
+}
+
+#[test]
+fn capture_advances_no_serial() {
+    let Some(server) = fixture_server() else {
+        return;
+    };
+    let _guard = SERIALS.lock().unwrap_or_else(|e| e.into_inner());
+    let before = serial_state(&server);
+    for role in ["dba", "alice", "bob"] {
+        let mut live = LiveSource::connect(&dsn(&server, role)).expect("connect");
+        capture(&mut live, &CaptureOptions::default()).expect("capture");
+        live.close().ok();
+    }
+    assert_eq!(before, serial_state(&server));
+}
+
+#[test]
+fn sequence_use_alone_is_not_a_structural_change_on_a_server() {
+    let Some(server) = fixture_server() else {
+        return;
+    };
+    let _guard = SERIALS.lock().unwrap_or_else(|e| e.into_inner());
+    let options = CaptureOptions::owners(["alice"]);
+    let mut live = LiveSource::connect(&dsn(&server, "alice")).expect("connect");
+    let before = capture(&mut live, &options).expect("capture");
+    live.close().ok();
+
+    let mut client = Client::connect(&dsn(&server, "alice")).expect("connect");
+    client
+        .query("SELECT s_alice.NEXT_VALUE", &[])
+        .expect("use serial");
+    client
+        .execute(
+            "INSERT INTO parent (a, b) VALUES (1, 'seq-use') ON DUPLICATE KEY UPDATE label = label",
+            &[],
+        )
+        .expect("insert parent");
+    client
+        .execute("INSERT INTO child (y, x) VALUES ('seq-use', 1)", &[])
+        .expect("use AUTO_INCREMENT");
+    client.close().ok();
+
+    let mut live = LiveSource::connect(&dsn(&server, "alice")).expect("connect");
+    let after = capture(&mut live, &options).expect("capture");
+    live.close().ok();
+    assert_ne!(
+        before.serials, after.serials,
+        "operational state should reflect the use"
+    );
+    assert_eq!(before.structure(), after.structure());
+}
+
+/// Serializes the tests that read or move serial values.
+static SERIALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
