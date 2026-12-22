@@ -1,0 +1,192 @@
+//! Offline snapshot comparison, built from rows recorded on CUBRID 11.4.7.
+
+mod support;
+
+use cubrid_schema::catalog::{capture, CaptureOptions};
+use cubrid_schema::diff::{diff, Change, ChangeKind, Outcome};
+use cubrid_schema::model::{Column, ColumnDefault, DataType};
+use cubrid_schema::snapshot::Snapshot;
+use support::RecordedSource;
+
+const SERVER: &str = "cubrid-11.4.7";
+
+fn snapshot(role: &str, options: CaptureOptions) -> Snapshot {
+    let capture = capture(&mut RecordedSource::new(SERVER, role), &options).unwrap();
+    Snapshot::from_capture(capture, "2026-12-22T00:00:00Z")
+}
+
+fn summary(changes: &[Change]) -> Vec<(ChangeKind, &str)> {
+    changes.iter().map(|c| (c.kind, c.path.as_str())).collect()
+}
+
+fn new_column(name: &str, ordinal: i64) -> Column {
+    Column {
+        name: name.into(),
+        ordinal,
+        data_type: DataType {
+            name: "INTEGER".into(),
+            precision: Some(10),
+            scale: Some(0),
+            charset: None,
+            collation: None,
+            domain: None,
+        },
+        nullable: Some(true),
+        default: ColumnDefault::None,
+        inherited_from: None,
+    }
+}
+
+#[test]
+fn equal_inputs_yield_no_differences() {
+    let a = snapshot("dba", CaptureOptions::default());
+    let mut b = snapshot("dba", CaptureOptions::default());
+    b.capture.captured_at = "2027-01-01T00:00:00Z".into();
+    let report = diff(&a, &b);
+    assert_eq!(report.outcome, Outcome::Equivalent);
+    assert!(report.changes.is_empty());
+}
+
+#[test]
+fn adding_a_column_yields_one_change_wherever_it_lands() {
+    let before = snapshot("alice", CaptureOptions::owners(["alice"]));
+    for position in [6, 1] {
+        let mut after = before.clone();
+        let parent = after
+            .tables
+            .iter_mut()
+            .find(|t| t.name.name == "parent")
+            .unwrap();
+        for column in &mut parent.columns {
+            if column.ordinal >= position {
+                column.ordinal += 1;
+            }
+        }
+        parent.columns.push(new_column("extra", position));
+        after.normalize();
+        let report = diff(&before, &after);
+        assert_eq!(
+            summary(&report.changes),
+            [(ChangeKind::Added, "tables/ALICE.parent/columns/extra")],
+            "inserted at {position}"
+        );
+        assert_eq!(report.outcome, Outcome::Drift);
+    }
+}
+
+#[test]
+fn lost_catalog_visibility_yields_indeterminate_not_removed() {
+    // Same database: first read by the owner, then by bob, who lost sight of
+    // everything but the granted table and view.
+    let before = snapshot("alice", CaptureOptions::owners(["alice"]));
+    let after = snapshot("bob", CaptureOptions::owners(["alice"]));
+    let report = diff(&before, &after);
+    assert_eq!(
+        summary(&report.changes),
+        [
+            (ChangeKind::Indeterminate, "tables/ALICE.order item"),
+            (ChangeKind::Indeterminate, "tables/ALICE.parent"),
+        ]
+    );
+    assert!(report
+        .changes
+        .iter()
+        .all(|c| c.reason.as_deref() == Some("privilege_filtered")));
+    assert_eq!(report.outcome, Outcome::Indeterminate);
+}
+
+#[test]
+fn a_drop_seen_with_complete_coverage_is_removed() {
+    let before = snapshot("alice", CaptureOptions::owners(["alice"]));
+    let mut after = before.clone();
+    after.tables.retain(|t| t.name.name != "order item");
+    let report = diff(&before, &after);
+    assert_eq!(
+        summary(&report.changes),
+        [(ChangeKind::Removed, "tables/ALICE.order item")]
+    );
+}
+
+#[test]
+fn field_changes_are_changed_unless_a_side_could_not_read_them() {
+    let before = snapshot("alice", CaptureOptions::owners(["alice"]));
+    let mut after = before.clone();
+    let parent = after
+        .tables
+        .iter_mut()
+        .find(|t| t.name.name == "parent")
+        .unwrap();
+    let label = parent
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "label")
+        .unwrap();
+    label.default = ColumnDefault::CatalogText { text: "n/a".into() };
+    let note = parent
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "note")
+        .unwrap();
+    note.default = ColumnDefault::Unknown {
+        reason: "catalog_field_missing".into(),
+    };
+    parent
+        .coverage
+        .push(cubrid_schema::model::CoverageNote::new(
+            "columns/note/default_value",
+            "catalog_field_missing",
+        ));
+    let report = diff(&before, &after);
+    assert_eq!(
+        summary(&report.changes),
+        [
+            (
+                ChangeKind::Changed,
+                "tables/ALICE.parent/columns/label/default"
+            ),
+            (
+                ChangeKind::Indeterminate,
+                "tables/ALICE.parent/columns/note/default"
+            ),
+        ]
+    );
+    assert_eq!(
+        report.changes[1].reason.as_deref(),
+        Some("catalog_field_missing")
+    );
+}
+
+#[test]
+fn owner_outside_the_later_scope_is_indeterminate() {
+    let before = snapshot("dba", CaptureOptions::owners(["alice", "carol"]));
+    let after = snapshot("dba", CaptureOptions::owners(["alice"]));
+    let report = diff(&before, &after);
+    assert!(!report.changes.is_empty());
+    assert!(report
+        .changes
+        .iter()
+        .all(|c| c.kind == ChangeKind::Indeterminate
+            && c.path.contains("CAROL.")
+            && c.reason.as_deref() == Some("owner_outside_scope")));
+}
+
+#[test]
+fn serial_use_is_not_drift_but_a_new_increment_is() {
+    let before = snapshot("alice", CaptureOptions::owners(["alice"]));
+    let mut after = before.clone();
+    for serial in &mut after.serials {
+        serial.operational.current_value = Some("999".into());
+        serial.operational.started = Some(true);
+    }
+    assert_eq!(diff(&before, &after).outcome, Outcome::Equivalent);
+    let s = after
+        .serials
+        .iter_mut()
+        .find(|s| s.name.name == "s_alice")
+        .unwrap();
+    s.increment = Some("10".into());
+    assert_eq!(
+        summary(&diff(&before, &after).changes),
+        [(ChangeKind::Changed, "serials/ALICE.s_alice/increment")]
+    );
+}

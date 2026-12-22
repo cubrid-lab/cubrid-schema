@@ -4,8 +4,9 @@
 //! 0 complete or equivalent, 1 drift, 2 input or execution failure,
 //! 3 incomplete coverage.
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use cubrid_schema::catalog::{capture, CaptureOptions, LiveSource};
+use cubrid_schema::diff::{diff, ChangeKind, Outcome};
 use cubrid_schema::exit::Status;
 use cubrid_schema::model::Visibility;
 use cubrid_schema::snapshot::{now_rfc3339, Snapshot};
@@ -39,6 +40,24 @@ enum Command {
         #[arg(long, short, value_name = "FILE")]
         output: Option<PathBuf>,
     },
+    /// Compare two snapshot files offline. Never connects to a database.
+    Diff {
+        /// Earlier snapshot.
+        before: PathBuf,
+        /// Later snapshot.
+        after: PathBuf,
+        /// Output format on stdout.
+        #[arg(long, value_enum, default_value = "json")]
+        format: Format,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    /// Machine-readable report.
+    Json,
+    /// One line per difference.
+    Text,
 }
 
 fn main() -> ExitCode {
@@ -49,6 +68,11 @@ fn main() -> ExitCode {
             owners,
             output,
         } => run_capture(&dsn_env, owners, output),
+        Command::Diff {
+            before,
+            after,
+            format,
+        } => run_diff(&before, &after, format),
     };
     ExitCode::from(status.code())
 }
@@ -168,4 +192,63 @@ fn redact(message: &str, dsn: &str) -> String {
         }
     }
     text
+}
+
+fn read_snapshot(path: &std::path::Path) -> Result<Snapshot, Status> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        fail(
+            format!("cannot read {}: {e}", path.display()),
+            "Check the path; no comparison was made.",
+        )
+    })?;
+    Snapshot::from_json(&text).map_err(|e| {
+        fail(
+            format!("{}: {e}", path.display()),
+            "Pass two files written by `cubrid-schema capture`; no comparison was made.",
+        )
+    })
+}
+
+fn run_diff(before: &std::path::Path, after: &std::path::Path, format: Format) -> Status {
+    let before = match read_snapshot(before) {
+        Ok(s) => s,
+        Err(status) => return status,
+    };
+    let after = match read_snapshot(after) {
+        Ok(s) => s,
+        Err(status) => return status,
+    };
+    let report = diff(&before, &after);
+    let out = match format {
+        Format::Json => serde_json::to_string_pretty(&report).expect("report serializes") + "\n",
+        Format::Text => report
+            .changes
+            .iter()
+            .map(|c| {
+                let kind = format!("{:?}", c.kind).to_lowercase();
+                match &c.reason {
+                    Some(r) => format!("{kind} {} ({r})\n", c.path),
+                    None => format!("{kind} {}\n", c.path),
+                }
+            })
+            .collect(),
+    };
+    if let Err(e) = std::io::stdout().lock().write_all(out.as_bytes()) {
+        return fail(e, "The report could not be written.");
+    }
+    eprintln!(
+        "{} added, {} removed, {} changed, {} indeterminate.",
+        report.count(ChangeKind::Added),
+        report.count(ChangeKind::Removed),
+        report.count(ChangeKind::Changed),
+        report.count(ChangeKind::Indeterminate)
+    );
+    match report.outcome {
+        Outcome::Equivalent => eprintln!("The snapshots are equivalent."),
+        Outcome::Drift => eprintln!("Drift confirmed: review the changes above."),
+        Outcome::Indeterminate => eprintln!(
+            "Some differences are indeterminate because one snapshot could not see them. Capture both environments as the owner or a DBA member to confirm."
+        ),
+    }
+    report.status()
 }

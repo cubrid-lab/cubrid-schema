@@ -224,3 +224,63 @@ fn cli_capture_exit_codes_follow_coverage() {
     assert!(stderr.contains("privilege_filtered"), "{stderr}");
     assert!(!stderr.contains("bobpw"));
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn cli_diff_on_live_captures_reports_drift_and_lost_visibility() {
+    let Some(server) = fixture_server() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("cubrid-schema-live-diff-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = |name: &str, user: &str, args: &[&str]| {
+        let (_, stdout, stderr) = run_capture(&server, user, args);
+        assert!(!stdout.is_empty(), "{stderr}");
+        let path = dir.join(name);
+        std::fs::write(&path, stdout).unwrap();
+        path
+    };
+    let diff = |a: &std::path::Path, b: &std::path::Path| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_cubrid-schema"))
+            .args(["diff", "--format", "text"])
+            .arg(a)
+            .arg(b)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+
+    // A DBA-owned table keeps this test away from the shared fixture owners.
+    let mut client = Client::connect(&dsn(&server, "dba")).expect("connect");
+    client
+        .execute("DROP TABLE IF EXISTS drift_probe", &[])
+        .unwrap();
+    client
+        .execute("CREATE TABLE drift_probe (id INT)", &[])
+        .unwrap();
+    let before = save("before.json", "dba", &["--owner", "dba"]);
+    client
+        .execute("ALTER TABLE drift_probe ADD COLUMN extra INT", &[])
+        .unwrap();
+    let after = save("after.json", "dba", &["--owner", "dba"]);
+    client.execute("DROP TABLE drift_probe", &[]).unwrap();
+    client.close().ok();
+    assert_eq!(
+        diff(&before, &after),
+        (
+            Some(1),
+            "added tables/DBA.drift_probe/columns/extra\n".to_string()
+        )
+    );
+
+    let owner = save("owner.json", "alice", &["--owner", "alice"]);
+    let reader = save("reader.json", "bob", &["--owner", "alice"]);
+    let (code, text) = diff(&owner, &reader);
+    assert_eq!(code, Some(3), "{text}");
+    assert!(
+        text.contains("indeterminate tables/ALICE.parent (privilege_filtered)"),
+        "{text}"
+    );
+    assert!(!text.contains("removed"), "{text}");
+    std::fs::remove_dir_all(&dir).ok();
+}
