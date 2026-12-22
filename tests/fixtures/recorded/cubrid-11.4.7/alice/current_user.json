@@ -1,0 +1,7 @@
+{
+"sql": "SELECT CURRENT_USER AS current_user_name",
+"columns": ["current_user_name"],
+"rows": [
+["ALICE"]
+]
+}

@@ -1,0 +1,14 @@
+{
+"sql": "SELECT a.* FROM db_attribute a WHERE EXISTS (SELECT 1 FROM db_class c WHERE c.class_name = a.class_name AND c.owner_name = a.owner_name AND c.is_system_class = 'NO')",
+"columns": ["attr_name","class_name","owner_name","attr_type","def_order","from_class_name","from_owner_name","from_attr_name","data_type","prec","scale","charset","collation","domain_class_name","domain_owner_name","default_value","is_nullable","comment"],
+"rows": [
+["descr","child","ALICE","INSTANCE",4,null,null,null,"STRING",50,0,"iso88591","iso88591_bin",null,null,null,"YES",null],
+["id","child","ALICE","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"NO",null],
+["qty","child","ALICE","INSTANCE",3,null,null,null,"SHORT",5,0,"Not applicable","Not applicable",null,null,"1","YES",null],
+["x","child","ALICE","INSTANCE",2,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"NO",null],
+["y","child","ALICE","INSTANCE",1,null,null,null,"STRING",20,0,"iso88591","iso88591_bin",null,null,null,"NO",null],
+["a","v_parent","ALICE","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"YES",null],
+["b","v_parent","ALICE","INSTANCE",1,null,null,null,"STRING",20,0,"iso88591","iso88591_bin",null,null,null,"YES",null],
+["label","v_parent","ALICE","INSTANCE",2,null,null,null,"STRING",100,0,"iso88591","iso88591_bin",null,null,"none","YES",null]
+]
+}

@@ -1,0 +1,26 @@
+{
+"sql": "SELECT a.* FROM db_attribute a WHERE EXISTS (SELECT 1 FROM db_class c WHERE c.class_name = a.class_name AND c.owner_name = a.owner_name AND c.is_system_class = 'NO')",
+"columns": ["attr_name","class_name","owner_name","attr_type","def_order","from_class_name","from_owner_name","from_attr_name","data_type","prec","scale","charset","collation","domain_class_name","domain_owner_name","default_value","is_nullable","comment"],
+"rows": [
+["a","parent","ALICE","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"NO",null],
+["amount","parent","ALICE","INSTANCE",5,null,null,null,"NUMERIC",12,3,"Not applicable","Not applicable",null,null,null,"YES",null],
+["b","parent","ALICE","INSTANCE",1,null,null,null,"STRING",20,0,"iso88591","iso88591_bin",null,null,null,"NO",null],
+["created","parent","ALICE","INSTANCE",4,null,null,null,"DATETIME",23,3,"Not applicable","Not applicable",null,null,"SYS_DATETIME","YES",null],
+["label","parent","ALICE","INSTANCE",2,null,null,null,"STRING",100,0,"iso88591","iso88591_bin",null,null,"none","YES",null],
+["note","parent","ALICE","INSTANCE",3,null,null,null,"STRING",50,0,"iso88591","iso88591_bin",null,null,null,"YES",null],
+["descr","child","ALICE","INSTANCE",4,null,null,null,"STRING",50,0,"iso88591","iso88591_bin",null,null,null,"YES",null],
+["id","child","ALICE","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"NO",null],
+["qty","child","ALICE","INSTANCE",3,null,null,null,"SHORT",5,0,"Not applicable","Not applicable",null,null,"1","YES",null],
+["x","child","ALICE","INSTANCE",2,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"NO",null],
+["y","child","ALICE","INSTANCE",1,null,null,null,"STRING",20,0,"iso88591","iso88591_bin",null,null,null,"NO",null],
+["id","order item","ALICE","INSTANCE",2,null,null,null,"BIGINT",19,0,"Not applicable","Not applicable",null,null,null,"NO",null],
+["mixed case","order item","ALICE","INSTANCE",1,null,null,null,"CHAR",3,0,"iso88591","iso88591_bin",null,null,"abc","YES",null],
+["select","order item","ALICE","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"YES",null],
+["a","v_parent","ALICE","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"YES",null],
+["b","v_parent","ALICE","INSTANCE",1,null,null,null,"STRING",20,0,"iso88591","iso88591_bin",null,null,null,"YES",null],
+["label","v_parent","ALICE","INSTANCE",2,null,null,null,"STRING",100,0,"iso88591","iso88591_bin",null,null,"none","YES",null],
+["id","secret","CAROL","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"NO",null],
+["val","secret","CAROL","INSTANCE",1,null,null,null,"STRING",10,0,"iso88591","iso88591_bin",null,null,null,"YES",null],
+["id","v_secret","CAROL","INSTANCE",0,null,null,null,"INTEGER",10,0,"Not applicable","Not applicable",null,null,null,"YES",null]
+]
+}

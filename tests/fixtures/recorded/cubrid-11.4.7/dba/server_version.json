@@ -1,0 +1,7 @@
+{
+"sql": "SELECT version() AS server_version",
+"columns": ["server_version"],
+"rows": [
+["11.4.7.1995"]
+]
+}
