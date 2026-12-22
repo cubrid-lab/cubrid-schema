@@ -593,15 +593,44 @@ fn export_foreign_key(
 /// Views referenced from a definition, read from `[owner.name]` tokens.
 fn referenced_names(definition: &str) -> BTreeSet<QualifiedName> {
     let mut names = BTreeSet::new();
-    // Drop string literals first so `'[x.y]'` is not taken for a reference.
+    // Drop comments and string literals first, so `'[x.y]'` or an apostrophe
+    // inside `/* ... */` or `-- ...` is not taken for code.
     let mut code = String::with_capacity(definition.len());
-    let mut in_string = false;
-    for c in definition.chars() {
-        if c == '\'' {
-            in_string = !in_string;
-            code.push(' ');
-        } else if !in_string {
-            code.push(c);
+    let mut chars = definition.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                // `''` inside a literal reads as two toggles, which is correct.
+                for d in chars.by_ref() {
+                    if d == '\'' {
+                        break;
+                    }
+                }
+                code.push(' ');
+            }
+            '"' => {
+                code.push(c);
+                for d in chars.by_ref() {
+                    code.push(d);
+                    if d == '"' {
+                        break;
+                    }
+                }
+            }
+            '-' if chars.peek() == Some(&'-') => skip_line(&mut chars, &mut code),
+            '/' if chars.peek() == Some(&'/') => skip_line(&mut chars, &mut code),
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = '\0';
+                for d in chars.by_ref() {
+                    if prev == '*' && d == '/' {
+                        break;
+                    }
+                    prev = d;
+                }
+                code.push(' ');
+            }
+            _ => code.push(c),
         }
     }
     let mut rest = code.as_str();
@@ -614,6 +643,15 @@ fn referenced_names(definition: &str) -> BTreeSet<QualifiedName> {
         rest = &after[end + 1..];
     }
     names
+}
+
+fn skip_line(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, code: &mut String) {
+    for d in chars.by_ref() {
+        if d == '\n' {
+            break;
+        }
+    }
+    code.push('\n');
 }
 
 fn export_views(ex: &mut Exporter, views: &[View], tables: &BTreeSet<QualifiedName>) {

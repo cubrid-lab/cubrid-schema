@@ -305,3 +305,36 @@ fn hidden_owners_make_the_export_partial() {
     )));
     assert!(!ddl.complete);
 }
+
+#[test]
+fn comments_in_view_definitions_are_skipped() {
+    let base = snapshot("alice", CaptureOptions::default());
+    let original = base.views[0].definition.clone().unwrap();
+    let path = format!(
+        "views/{}.{}",
+        base.views[0].name.owner, base.views[0].name.name
+    );
+    let missing_reference = |definition: String| {
+        let mut snap = base.clone();
+        snap.views[0].definition = Some(definition);
+        reasons(&export(&snap).warnings).contains(&(
+            path.clone(),
+            "definition".to_string(),
+            "referenced_object_not_exported".to_string(),
+        ))
+    };
+    // An apostrophe inside a comment does not hide the reference after it.
+    assert!(missing_reference(format!(
+        "{original} /* owner's note */ and exists (select 1 from [ghost.table])"
+    )));
+    assert!(missing_reference(format!(
+        "{original} -- owner's note\n and exists (select 1 from [ghost.table])"
+    )));
+    // A reference that only appears inside a comment is not a dependency.
+    assert!(!missing_reference(format!(
+        "{original} /* see [ghost.table] */"
+    )));
+    assert!(!missing_reference(format!(
+        "{original} -- see [ghost.table]"
+    )));
+}
