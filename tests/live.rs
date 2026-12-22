@@ -145,14 +145,26 @@ fn sequence_use_alone_is_not_a_structural_change_on_a_server() {
     client
         .query("SELECT s_alice.NEXT_VALUE", &[])
         .expect("use serial");
+    // A fresh key per run keeps the test repeatable on one database.
+    let tag = format!(
+        "seq-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            % 1_000_000_000_000
+    );
     client
         .execute(
-            "INSERT INTO parent (a, b) VALUES (1, 'seq-use') ON DUPLICATE KEY UPDATE label = label",
+            &format!("INSERT INTO parent (a, b) VALUES (1, '{tag}')"),
             &[],
         )
         .expect("insert parent");
     client
-        .execute("INSERT INTO child (y, x) VALUES ('seq-use', 1)", &[])
+        .execute(
+            &format!("INSERT INTO child (y, x) VALUES ('{tag}', 1)"),
+            &[],
+        )
         .expect("use AUTO_INCREMENT");
     client.close().ok();
 
@@ -168,3 +180,47 @@ fn sequence_use_alone_is_not_a_structural_change_on_a_server() {
 
 /// Serializes the tests that read or move serial values.
 static SERIALS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(feature = "cli")]
+fn run_capture(server: &str, user: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_cubrid-schema"))
+        .arg("capture")
+        .args(args)
+        .env("CUBRID_SCHEMA_DSN", dsn(server, user))
+        .output()
+        .expect("run cubrid-schema");
+    (
+        out.status.code(),
+        String::from_utf8(out.stdout).expect("utf-8 stdout"),
+        String::from_utf8(out.stderr).expect("utf-8 stderr"),
+    )
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn cli_capture_exit_codes_follow_coverage() {
+    use cubrid_schema::snapshot::Snapshot;
+    let Some(server) = fixture_server() else {
+        return;
+    };
+    let (code, stdout, _) = run_capture(&server, "dba", &["--owner", "carol"]);
+    assert_eq!(code, Some(0), "dba sees all of carol");
+    let first = Snapshot::from_json(&stdout).expect("valid snapshot on stdout");
+    assert!(first.completeness.complete);
+
+    let (_, again, _) = run_capture(&server, "dba", &["--owner", "carol"]);
+    let second = Snapshot::from_json(&again).unwrap();
+    assert!(
+        first.equivalent(&second),
+        "repeated captures are equivalent"
+    );
+
+    let (code, stdout, stderr) = run_capture(&server, "bob", &[]);
+    assert_eq!(code, Some(3), "an ordinary reader is partial");
+    assert!(
+        Snapshot::from_json(&stdout).is_ok(),
+        "partial snapshot still written"
+    );
+    assert!(stderr.contains("privilege_filtered"), "{stderr}");
+    assert!(!stderr.contains("bobpw"));
+}
