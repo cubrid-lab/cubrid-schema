@@ -1,0 +1,137 @@
+name: Distribution
+
+# Builds the per-target archives and qualifies them. Nothing is published:
+# archives are kept as workflow artifacts for review only.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribution-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-latest, archive: tar.gz, run: true }
+          - { target: aarch64-unknown-linux-musl, runner: ubuntu-24.04-arm, archive: tar.gz, run: true }
+          - { target: aarch64-apple-darwin, runner: macos-latest, archive: tar.gz, run: true }
+          # Cross-built on Apple silicon; not executed in CI.
+          - { target: x86_64-apple-darwin, runner: macos-latest, archive: tar.gz, run: false }
+          - { target: x86_64-pc-windows-msvc, runner: windows-latest, archive: zip, run: true }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm, archive: zip, run: true }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Offline smoke test on this target
+        if: matrix.run
+        shell: bash
+        run: |
+          bin=target/${{ matrix.target }}/release/cubrid-schema
+          "$bin" --version
+          fx=tests/fixtures/snapshots/v1
+          set +e
+          "$bin" diff $fx/owner-alice.json $fx/owner-alice.json > /dev/null; same=$?
+          "$bin" diff $fx/owner-alice.json $fx/reader-bob.json > /dev/null; lost=$?
+          "$bin" ddl $fx/owner-alice.json > /dev/null; ddl=$?
+          "$bin" diff $fx/owner-alice.json missing.json 2> /dev/null; missing=$?
+          set -e
+          echo "diff same=$same lost-visibility=$lost ddl=$ddl missing=$missing"
+          test "$same" = 0 && test "$lost" = 3 && test "$ddl" = 3 && test "$missing" = 2
+      - name: Dynamic library inventory
+        shell: bash
+        run: |
+          bin=target/${{ matrix.target }}/release/cubrid-schema
+          case "${{ runner.os }}" in
+            Linux) file "$bin"; ldd "$bin" || true ;;
+            macOS) otool -L "$bin" ;;
+            Windows) dumpbin //DEPENDENTS "$bin.exe" 2>/dev/null || objdump -p "$bin.exe" | grep "DLL Name" || true ;;
+          esac
+      - name: Package
+        shell: bash
+        run: |
+          version=$(cargo metadata --format-version 1 --no-deps --locked | python -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+          name=cubrid-schema-$version-${{ matrix.target }}
+          mkdir -p "dist/$name"
+          python scripts/third_party_notices.py ${{ matrix.target }} "dist/$name/THIRD_PARTY_NOTICES.txt"
+          cp LICENSE README.md "dist/$name/"
+          if [ "${{ matrix.archive }}" = zip ]; then
+            cp target/${{ matrix.target }}/release/cubrid-schema.exe "dist/$name/"
+            (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null)
+            archive="$name.zip"
+          else
+            cp target/${{ matrix.target }}/release/cubrid-schema "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+            archive="$name.tar.gz"
+          fi
+          (cd dist && python -c 'import hashlib,sys; f=sys.argv[1]; print(hashlib.sha256(open(f,"rb").read()).hexdigest()+"  "+f)' "$archive" > "$archive.sha256")
+          cat "dist/$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cubrid-schema-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.sha256
+
+  clean-host:
+    name: clean host capture and diff (Rocky Linux 8, x86-64)
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      cubrid:
+        image: cubrid/cubrid:11.4
+        env:
+          CUBRID_DB: testdb
+        ports:
+          - 33000:33000
+        options: >-
+          --health-cmd "csql -u dba testdb -c 'SELECT 1'"
+          --health-interval 15s
+          --health-timeout 10s
+          --health-retries 10
+          --health-start-period 30s
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Load the live fixture
+        env:
+          CUBRID_SCHEMA_TEST_SERVER: localhost:33000/testdb
+        run: cargo test --test live live_capture_matches_recorded_fixture_for_each_role
+      - uses: actions/download-artifact@v4
+        with:
+          name: cubrid-schema-x86_64-unknown-linux-musl
+          path: dist
+      - name: Capture and diff on a host without Rust (glibc 2.28)
+        run: |
+          tar -C dist -xzf dist/*.tar.gz
+          dir=$(find dist -maxdepth 1 -mindepth 1 -type d)
+          docker run --rm --network host -v "$PWD/$dir:/q" rockylinux:8 sh -ec '
+            cd /q
+            ./cubrid-schema --version
+            set +e
+            CUBRID_SCHEMA_DSN="cubrid://dba:@127.0.0.1:33000/testdb" ./cubrid-schema capture --owner carol -o owner.json; c1=$?
+            CUBRID_SCHEMA_DSN="cubrid://bob:bobpw@127.0.0.1:33000/testdb" ./cubrid-schema capture --owner alice -o reader.json; c2=$?
+            ./cubrid-schema diff owner.json owner.json > /dev/null; d1=$?
+            set -e
+            echo "capture complete=$c1 partial=$c2 diff=$d1"
+            test "$c1" = 0 && test "$c2" = 3 && test "$d1" = 0'

@@ -1,0 +1,11 @@
+# A downstream crate that uses the public library API without the live
+# driver. CI builds it with the declared MSRV to qualify library consumers.
+[package]
+name = "cubrid-schema-consumer"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+
+[dependencies]
+cubrid-schema = { path = "../..", default-features = false }
