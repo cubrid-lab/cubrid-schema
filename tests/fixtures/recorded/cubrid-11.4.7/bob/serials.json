@@ -1,0 +1,9 @@
+{
+"sql": "SELECT s.owner.name AS owner_name, s.* FROM db_serial s",
+"columns": ["owner_name","unique_name","name","owner","current_val","increment_val","max_val","min_val","cyclic","started","class_name","attr_name","cached_num","comment"],
+"rows": [
+["ALICE","alice.child_ai_id","child_ai_id","<8 bytes>","1","1","2147483647","1",0,0,"child","id",0,null],
+["ALICE","alice.s_alice","s_alice","<8 bytes>","100","5","10000","100",0,0,null,null,10,null],
+["CAROL","carol.s_carol","s_carol","<8 bytes>","1","1","99999999999999999999999999999999999999","1",0,0,null,null,0,null]
+]
+}

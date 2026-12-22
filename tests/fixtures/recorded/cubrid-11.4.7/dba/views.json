@@ -1,0 +1,8 @@
+{
+"sql": "SELECT v.* FROM db_vclass v WHERE EXISTS (SELECT 1 FROM db_class c WHERE c.class_name = v.vclass_name AND c.owner_name = v.owner_name AND c.is_system_class = 'NO')",
+"columns": ["vclass_name","owner_name","vclass_def","comment"],
+"rows": [
+["v_parent","ALICE","select [alice.parent].[a], [alice.parent].[b], [alice.parent].[label] from [alice.parent] [alice.parent] where [alice.parent].[a]>0",null],
+["v_secret","CAROL","select [carol.secret].[id] from [carol.secret] [carol.secret]",null]
+]
+}

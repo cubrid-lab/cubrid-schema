@@ -1,5 +1,6 @@
 use super::show_create;
 use super::{is_bracketable, CaptureError, CatalogQuery, CatalogSource, Field, Row};
+use crate::model::{AutoIncrementTarget, Serial, SerialState, View};
 use crate::model::{
     Capture, Column, ColumnDefault, CoverageNote, DataType, Direction, Family, FamilyCoverage,
     ForeignKeyTarget, Index, IndexKey, IndexKind, OwnerCoverage, OwnerScope, QualifiedName, Reader,
@@ -21,6 +22,8 @@ pub(crate) const REASON_UNSUPPORTED_INDEX_EXPRESSION: &str = "unsupported_index_
 pub(crate) const REASON_INDEX_KEYS_INCOMPLETE: &str = "index_keys_incomplete";
 /// Reason code: `SHOW CREATE TABLE` failed or the name cannot be quoted.
 pub(crate) const REASON_SHOW_CREATE_UNAVAILABLE: &str = "show_create_table_unavailable";
+/// Reason code: the view is visible but its query text is not.
+pub(crate) const REASON_VIEW_DEFINITION_NOT_VISIBLE: &str = "view_definition_not_visible";
 /// Reason code: the foreign-key clause could not be read.
 pub(crate) const REASON_FOREIGN_KEY_UNPARSED: &str = "foreign_key_target_unparsed";
 
@@ -71,10 +74,23 @@ pub fn capture(
     let classes = source.fetch(&CatalogQuery::Classes)?;
     let mut visible: BTreeSet<QualifiedName> = BTreeSet::new();
     let mut tables: BTreeMap<QualifiedName, Table> = BTreeMap::new();
+    let mut views: BTreeMap<QualifiedName, View> = BTreeMap::new();
     for row in classes.iter() {
         let name = qualified(&row, "owner_name", "class_name")?;
         visible.insert(name.clone());
         if !options.includes(&name.owner) {
+            continue;
+        }
+        if row.text("class_type") == Some("VCLASS") {
+            views.insert(
+                name.clone(),
+                View {
+                    name,
+                    columns: Vec::new(),
+                    definition: None,
+                    coverage: Vec::new(),
+                },
+            );
             continue;
         }
         if row.text("class_type") != Some("CLASS") {
@@ -106,19 +122,33 @@ pub fn capture(
         let owner = row.text("owner_name").unwrap_or_default();
         let class = row.text("class_name").unwrap_or_default();
         let key = QualifiedName::new(owner, class);
-        let Some(table) = tables.get_mut(&key) else {
-            continue;
-        };
         if row.text("attr_type").is_some_and(|t| t != "INSTANCE") {
             // Class and shared attributes are not table columns.
             continue;
         }
-        let (column, notes) = read_column(&row)?;
-        table.coverage.extend(notes);
-        table.columns.push(column);
+        if let Some(table) = tables.get_mut(&key) {
+            let (column, notes) = read_column(&row)?;
+            table.coverage.extend(notes);
+            table.columns.push(column);
+        } else if let Some(view) = views.get_mut(&key) {
+            let (column, notes) = read_column(&row)?;
+            view.coverage.extend(notes);
+            view.columns.push(column);
+        }
     }
 
     read_indexes(source, &mut tables, &visible)?;
+    read_view_definitions(source, &mut views)?;
+    let mut unobservable = BTreeSet::new();
+    let serials = read_serials(source, options, &mut unobservable)?;
+
+    let mut views: Vec<View> = views.into_values().collect();
+    for view in &mut views {
+        view.columns
+            .sort_by(|a, b| a.ordinal.cmp(&b.ordinal).then(a.name.cmp(&b.name)));
+        view.coverage.sort();
+        view.coverage.dedup();
+    }
 
     let mut tables: Vec<Table> = tables.into_values().collect();
     for table in &mut tables {
@@ -138,7 +168,12 @@ pub fn capture(
     };
     let owner_names: BTreeSet<String> = match &options.owners {
         Some(set) => set.clone(),
-        None => tables.iter().map(|t| t.name.owner.clone()).collect(),
+        None => tables
+            .iter()
+            .map(|t| t.name.owner.clone())
+            .chain(views.iter().map(|v| v.name.owner.clone()))
+            .chain(serials.iter().map(|s| s.name.owner.clone()))
+            .collect(),
     };
     let owners = owner_names
         .into_iter()
@@ -163,6 +198,9 @@ pub fn capture(
         owners,
         other_owners,
         tables,
+        views,
+        serials,
+        unobservable: unobservable.into_iter().collect(),
     })
 }
 
@@ -174,7 +212,101 @@ pub(crate) fn families_for(reader: &Reader, owner: &str) -> BTreeMap<Family, Fam
     } else {
         FamilyCoverage::with_reason(Visibility::Partial, REASON_PRIVILEGE_FILTERED)
     };
-    BTreeMap::from([(Family::Table, coverage)])
+    [Family::Table, Family::View, Family::Serial]
+        .into_iter()
+        .map(|family| (family, coverage.clone()))
+        .collect()
+}
+
+/// Fill view text from `db_vclass`. A view whose definition row is absent or
+/// `NULL` stays partial.
+fn read_view_definitions(
+    source: &mut dyn CatalogSource,
+    views: &mut BTreeMap<QualifiedName, View>,
+) -> Result<(), CaptureError> {
+    if views.is_empty() {
+        return Ok(());
+    }
+    let rows = source.fetch(&CatalogQuery::Views)?;
+    let definition_column = rows.has_column("vclass_def");
+    for row in rows.iter() {
+        let name = qualified(&row, "owner_name", "vclass_name")?;
+        if let Some(view) = views.get_mut(&name) {
+            view.definition = row.text("vclass_def").map(str::to_string);
+        }
+    }
+    for view in views.values_mut() {
+        if view.definition.is_none() {
+            let reason = if definition_column {
+                REASON_VIEW_DEFINITION_NOT_VISIBLE
+            } else {
+                REASON_CATALOG_FIELD_MISSING
+            };
+            view.coverage.push(CoverageNote::new("definition", reason));
+        }
+    }
+    Ok(())
+}
+
+/// Read structural serial parameters. Capture only reads `db_serial`; it
+/// never calls `NEXT_VALUE` or `CURRENT_VALUE`, so no serial is advanced.
+fn read_serials(
+    source: &mut dyn CatalogSource,
+    options: &CaptureOptions,
+    unobservable: &mut BTreeSet<String>,
+) -> Result<Vec<Serial>, CaptureError> {
+    let rows = source.fetch(&CatalogQuery::Serials)?;
+    if !rows.has_column("start_val") {
+        unobservable.insert("serial.start_value".to_string());
+    }
+    let mut serials = Vec::new();
+    for row in rows.iter() {
+        let name = qualified(&row, "owner_name", "name")?;
+        if !options.includes(&name.owner) {
+            continue;
+        }
+        let mut coverage = Vec::new();
+        for field in [
+            "increment_val",
+            "min_val",
+            "max_val",
+            "cyclic",
+            "cached_num",
+        ] {
+            if row.get(field) == Field::Missing {
+                coverage.push(CoverageNote::new(field, REASON_CATALOG_FIELD_MISSING));
+            }
+        }
+        let number = |field: &str| match row.get(field) {
+            Field::Text(s) => Some(s.trim().to_string()),
+            Field::Int(v) => Some(v.to_string()),
+            _ => None,
+        };
+        let auto_increment = match (row.text("class_name"), row.text("attr_name")) {
+            (Some(table), Some(column)) => Some(AutoIncrementTarget {
+                table: QualifiedName::new(name.owner.clone(), table),
+                column: column.to_string(),
+            }),
+            _ => None,
+        };
+        serials.push(Serial {
+            increment: number("increment_val"),
+            min_value: number("min_val"),
+            max_value: number("max_val"),
+            start_value: number("start_val"),
+            cycle: row.int("cyclic").map(|v| v != 0),
+            cache: row.int("cached_num"),
+            auto_increment,
+            operational: SerialState {
+                current_value: number("current_val"),
+                started: row.int("started").map(|v| v != 0),
+            },
+            coverage,
+            name,
+        });
+    }
+    serials.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(serials)
 }
 
 fn read_reader(source: &mut dyn CatalogSource) -> Result<Reader, CaptureError> {

@@ -38,8 +38,12 @@ impl fmt::Display for QualifiedName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Family {
-    /// Tables (`CLASS`) with their columns.
+    /// Tables (`CLASS`) with their columns, keys and indexes.
     Table,
+    /// Views (`VCLASS`).
+    View,
+    /// Serials, including `AUTO_INCREMENT` serials.
+    Serial,
 }
 
 /// How much of an owner's family the reader could observe.
@@ -299,6 +303,78 @@ pub struct Table {
     pub coverage: Vec<CoverageNote>,
 }
 
+/// A view (`VCLASS`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct View {
+    /// Qualified view name.
+    pub name: QualifiedName,
+    /// Columns in definition order.
+    pub columns: Vec<Column>,
+    /// Query text from `db_vclass.vclass_def`, verbatim. `None` when the
+    /// reader can see the view but not its definition (see `coverage`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+    /// Parts of this view that could not be fully observed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage: Vec<CoverageNote>,
+}
+
+/// The column an `AUTO_INCREMENT` serial feeds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoIncrementTarget {
+    /// Table that owns the column.
+    pub table: QualifiedName,
+    /// Column name.
+    pub column: String,
+}
+
+/// Mutable serial state. It is operational data: it changes whenever the
+/// serial is used, so comparison and equivalence ignore it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SerialState {
+    /// `current_val` as decimal text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_value: Option<String>,
+    /// Whether a value has been generated since creation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<bool>,
+}
+
+/// A serial (sequence). Numeric values are decimal text because they can
+/// exceed 64 bits (`NUMERIC(38,0)`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Serial {
+    /// Qualified serial name.
+    pub name: QualifiedName,
+    /// `INCREMENT BY`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub increment: Option<String>,
+    /// `MINVALUE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_value: Option<String>,
+    /// `MAXVALUE`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_value: Option<String>,
+    /// `START WITH`. CUBRID 11.4.7 does not expose it to anyone; see
+    /// [`Capture::unobservable`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_value: Option<String>,
+    /// `CYCLE` when true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycle: Option<bool>,
+    /// `CACHE` size; 0 means no cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<i64>,
+    /// Column fed by this serial, for `AUTO_INCREMENT` serials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_increment: Option<AutoIncrementTarget>,
+    /// Operational state, ignored by comparison.
+    pub operational: SerialState,
+    /// Parts of this serial that could not be fully observed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub coverage: Vec<CoverageNote>,
+}
+
 /// The user a capture ran as.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reader {
@@ -340,6 +416,17 @@ pub struct Capture {
     pub other_owners: Option<FamilyCoverage>,
     /// Captured tables, sorted by qualified name.
     pub tables: Vec<Table>,
+    /// Captured views, sorted by qualified name.
+    #[serde(default)]
+    pub views: Vec<View>,
+    /// Captured serials, sorted by qualified name.
+    #[serde(default)]
+    pub serials: Vec<Serial>,
+    /// Fields the server exposes to no user, such as `serial.start_value`
+    /// on CUBRID 11.4.7. They are always absent, so they do not make a
+    /// capture incomplete, but they limit comparison and DDL export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unobservable: Vec<String>,
 }
 
 impl Capture {
@@ -355,7 +442,23 @@ impl Capture {
             .other_owners
             .as_ref()
             .map_or(true, |f| f.visibility == Visibility::Complete);
-        let objects_complete = self.tables.iter().all(|t| t.coverage.is_empty());
+        let objects_complete = self.tables.iter().all(|t| t.coverage.is_empty())
+            && self.views.iter().all(|v| v.coverage.is_empty())
+            && self.serials.iter().all(|s| s.coverage.is_empty());
         owners_complete && others_complete && objects_complete
+    }
+
+    /// The capture with operational serial state and the server version
+    /// removed, for comparing structure.
+    pub fn structure(&self) -> Capture {
+        let mut copy = self.clone();
+        copy.server_version = None;
+        for serial in &mut copy.serials {
+            serial.operational = SerialState {
+                current_value: None,
+                started: None,
+            };
+        }
+        copy
     }
 }

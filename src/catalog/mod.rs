@@ -37,6 +37,10 @@ pub enum CatalogQuery {
     Indexes,
     /// All columns of `db_index_key` for non-system classes.
     IndexKeys,
+    /// All columns of `db_vclass` for non-system views.
+    Views,
+    /// All columns of `db_serial` plus the owner name.
+    Serials,
     /// `SHOW CREATE TABLE` for one visible table. Used only for the
     /// foreign-key target and rules, which `db_index` lacks on 11.4.7.
     ShowCreateTable(QualifiedName),
@@ -54,6 +58,8 @@ impl CatalogQuery {
             Self::Attributes,
             Self::Indexes,
             Self::IndexKeys,
+            Self::Views,
+            Self::Serials,
         ]
     }
 
@@ -67,6 +73,8 @@ impl CatalogQuery {
             Self::Attributes => "attributes".into(),
             Self::Indexes => "indexes".into(),
             Self::IndexKeys => "index_keys".into(),
+            Self::Views => "views".into(),
+            Self::Serials => "serials".into(),
             Self::ShowCreateTable(name) => format!(
                 "show_create_table/{}.{}",
                 escape_file_part(&name.owner),
@@ -89,6 +97,13 @@ impl CatalogQuery {
             Self::Attributes => non_system("db_attribute"),
             Self::Indexes => non_system("db_index"),
             Self::IndexKeys => non_system("db_index_key"),
+            Self::Views => "SELECT v.* FROM db_vclass v WHERE EXISTS (SELECT 1 FROM db_class c \
+                 WHERE c.class_name = v.vclass_name AND c.owner_name = v.owner_name \
+                 AND c.is_system_class = 'NO')"
+                .into(),
+            // `db_serial.owner` is a db_user object on 11.4.7; its name is
+            // read through the path expression.
+            Self::Serials => "SELECT s.owner.name AS owner_name, s.* FROM db_serial s".into(),
             Self::ShowCreateTable(name) => format!(
                 "SHOW CREATE TABLE {}.{}",
                 bracket(&name.owner),
