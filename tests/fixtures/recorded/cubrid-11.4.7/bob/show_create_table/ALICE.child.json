@@ -1,0 +1,7 @@
+{
+"sql": "SHOW CREATE TABLE [ALICE].[child]",
+"columns": ["TABLE","CREATE TABLE"],
+"rows": [
+["alice.child","CREATE TABLE [child] ([id] INTEGER AUTO_INCREMENT (1, 1) NOT NULL, [y] CHARACTER VARYING(20) NOT NULL, [x] INTEGER NOT NULL, [qty] SMALLINT DEFAULT 1, [descr] CHARACTER VARYING(50),  CONSTRAINT [pk_child_id] PRIMARY KEY  ([id]),  CONSTRAINT [uq_child_xy] UNIQUE KEY  ([y], [x]),  INDEX [idx_child_qty_desc] ([qty] DESC, [id]),  INDEX [idx_child_lower] ( lower([alice.child].[y])),  INDEX [idx_child_filtered] ([qty]) WHERE [alice.child].qty>10,  INDEX [idx_child_prefix] ([descr](5)),  CONSTRAINT [fk_child_parent] FOREIGN KEY  ([x], [y]) REFERENCES [alice.parent] ([a], [b]) ON DELETE CASCADE ON UPDATE RESTRICT) REUSE_OID, COLLATE iso88591_bin"]
+]
+}

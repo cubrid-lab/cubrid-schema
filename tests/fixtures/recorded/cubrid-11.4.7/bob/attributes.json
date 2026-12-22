@@ -1,5 +1,5 @@
 {
-"sql": "SELECT a.* FROM db_attribute a WHERE EXISTS (SELECT 1 FROM db_class c WHERE c.class_name = a.class_name AND c.owner_name = a.owner_name AND c.is_system_class = 'NO')",
+"sql": "SELECT v.* FROM db_attribute v WHERE EXISTS (SELECT 1 FROM db_class c WHERE c.class_name = v.class_name AND c.owner_name = v.owner_name AND c.is_system_class = 'NO')",
 "columns": ["attr_name","class_name","owner_name","attr_type","def_order","from_class_name","from_owner_name","from_attr_name","data_type","prec","scale","charset","collation","domain_class_name","domain_owner_name","default_value","is_nullable","comment"],
 "rows": [
 ["descr","child","ALICE","INSTANCE",4,null,null,null,"STRING",50,0,"iso88591","iso88591_bin",null,null,null,"YES",null],

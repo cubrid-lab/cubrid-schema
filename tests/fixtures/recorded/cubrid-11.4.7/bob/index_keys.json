@@ -1,0 +1,16 @@
+{
+"sql": "SELECT v.* FROM db_index_key v WHERE EXISTS (SELECT 1 FROM db_class c WHERE c.class_name = v.class_name AND c.owner_name = v.owner_name AND c.is_system_class = 'NO')",
+"columns": ["index_name","class_name","owner_name","key_attr_name","key_order","asc_desc","key_prefix_length","func"],
+"rows": [
+["pk_child_id","child","ALICE","id",0,"ASC",-1,null],
+["uq_child_xy","child","ALICE","y",0,"ASC",-1,null],
+["uq_child_xy","child","ALICE","x",1,"ASC",-1,null],
+["idx_child_qty_desc","child","ALICE","qty",0,"DESC",-1,null],
+["idx_child_qty_desc","child","ALICE","id",1,"ASC",-1,null],
+["idx_child_lower","child","ALICE",null,0,"ASC",-1," lower([alice.child].[y])"],
+["idx_child_filtered","child","ALICE","qty",0,"ASC",-1,null],
+["idx_child_prefix","child","ALICE","descr",0,"ASC",5,null],
+["fk_child_parent","child","ALICE","x",0,"ASC",-1,null],
+["fk_child_parent","child","ALICE","y",1,"ASC",-1,null]
+]
+}

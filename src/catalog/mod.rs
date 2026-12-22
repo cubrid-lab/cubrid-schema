@@ -10,11 +10,13 @@
 mod capture;
 #[cfg(feature = "live")]
 mod live;
+pub mod show_create;
 
 pub use capture::{capture, CaptureOptions};
 #[cfg(feature = "live")]
 pub use live::LiveSource;
 
+use crate::model::QualifiedName;
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -31,6 +33,13 @@ pub enum CatalogQuery {
     Classes,
     /// All columns of `db_attribute` for non-system classes.
     Attributes,
+    /// All columns of `db_index` for non-system classes.
+    Indexes,
+    /// All columns of `db_index_key` for non-system classes.
+    IndexKeys,
+    /// `SHOW CREATE TABLE` for one visible table. Used only for the
+    /// foreign-key target and rules, which `db_index` lacks on 11.4.7.
+    ShowCreateTable(QualifiedName),
 }
 
 impl CatalogQuery {
@@ -43,6 +52,8 @@ impl CatalogQuery {
             Self::UserGroups,
             Self::Classes,
             Self::Attributes,
+            Self::Indexes,
+            Self::IndexKeys,
         ]
     }
 
@@ -54,6 +65,13 @@ impl CatalogQuery {
             Self::UserGroups => "user_groups".into(),
             Self::Classes => "classes".into(),
             Self::Attributes => "attributes".into(),
+            Self::Indexes => "indexes".into(),
+            Self::IndexKeys => "index_keys".into(),
+            Self::ShowCreateTable(name) => format!(
+                "show_create_table/{}.{}",
+                escape_file_part(&name.owner),
+                escape_file_part(&name.name)
+            ),
         }
     }
 
@@ -68,14 +86,51 @@ impl CatalogQuery {
                  FROM db_user u, TABLE(u.groups) AS t(g)"
                 .into(),
             Self::Classes => "SELECT * FROM db_class WHERE is_system_class = 'NO'".into(),
-            Self::Attributes => {
-                "SELECT a.* FROM db_attribute a WHERE EXISTS (SELECT 1 FROM db_class c \
-                 WHERE c.class_name = a.class_name AND c.owner_name = a.owner_name \
-                 AND c.is_system_class = 'NO')"
-                    .into()
-            }
+            Self::Attributes => non_system("db_attribute"),
+            Self::Indexes => non_system("db_index"),
+            Self::IndexKeys => non_system("db_index_key"),
+            Self::ShowCreateTable(name) => format!(
+                "SHOW CREATE TABLE {}.{}",
+                bracket(&name.owner),
+                bracket(&name.name)
+            ),
         }
     }
+}
+
+/// `SELECT *` from a catalog view, limited to non-system classes.
+fn non_system(view: &str) -> String {
+    format!(
+        "SELECT v.* FROM {view} v WHERE EXISTS (SELECT 1 FROM db_class c \
+         WHERE c.class_name = v.class_name AND c.owner_name = v.owner_name \
+         AND c.is_system_class = 'NO')"
+    )
+}
+
+/// Quote a catalog identifier with brackets. Names come from the catalog,
+/// never from user input, and callers check [`is_bracketable`] first.
+fn bracket(identifier: &str) -> String {
+    format!("[{identifier}]")
+}
+
+/// Whether an identifier can be placed between brackets safely.
+pub fn is_bracketable(identifier: &str) -> bool {
+    !identifier.is_empty()
+        && !identifier
+            .chars()
+            .any(|c| c == ']' || c == '[' || c == ';' || c.is_control())
+}
+
+fn escape_file_part(part: &str) -> String {
+    part.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c.to_string()
+            } else {
+                format!("%{:02X}", c as u32)
+            }
+        })
+        .collect()
 }
 
 /// A single catalog value, reduced to what capture needs.

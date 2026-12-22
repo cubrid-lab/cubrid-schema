@@ -50,7 +50,32 @@ fn two_owners_and_a_quoted_identifier_keep_identity_and_order() {
 
     assert_eq!(capture.reader.user, "DBA");
     assert!(capture.reader.is_dba);
-    assert!(capture.is_complete());
+    assert!(only_function_index_is_incomplete(&capture));
+}
+
+/// The fixture's function index is the one part a full-privilege capture
+/// cannot complete (see tests/capture_indexes.rs).
+fn only_function_index_is_incomplete(capture: &cubrid_schema::model::Capture) -> bool {
+    let owners_complete = capture.owners.iter().all(|o| {
+        o.families
+            .values()
+            .all(|f| f.visibility == Visibility::Complete)
+    });
+    let notes: Vec<(String, &str)> = capture
+        .tables
+        .iter()
+        .flat_map(|t| {
+            t.coverage
+                .iter()
+                .map(move |n| (format!("{}:{}", t.name, n.path), n.reason.as_str()))
+        })
+        .collect();
+    owners_complete
+        && notes
+            == [(
+                "ALICE.child:indexes/idx_child_lower/keys/0".to_string(),
+                "unsupported_index_expression",
+            )]
 }
 
 #[test]
@@ -166,7 +191,7 @@ fn owner_scope_filters_and_owner_reading_itself_is_complete() {
     assert!(capture.tables.iter().all(|t| t.name.owner == "ALICE"));
     assert_eq!(capture.owners.len(), 1);
     assert_eq!(capture.other_owners, None);
-    assert!(capture.is_complete());
+    assert!(only_function_index_is_incomplete(&capture));
 
     let mut source = RecordedSource::new(SERVER, "alice");
     let carol = capture_owner(&mut source, "carol");
