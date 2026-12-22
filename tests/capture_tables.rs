@@ -221,3 +221,55 @@ fn capture_is_deterministic() {
     .unwrap();
     assert_eq!(first, second);
 }
+
+#[test]
+fn owner_set_filled_directly_is_case_insensitive() {
+    let options = CaptureOptions {
+        owners: Some(std::collections::BTreeSet::from(["alice".to_string()])),
+    };
+    let capture = capture(&mut RecordedSource::new(SERVER, "alice"), &options).unwrap();
+    assert_eq!(capture.tables.len(), 3, "alice's tables are found");
+    assert_eq!(capture.owners[0].owner, "ALICE");
+}
+
+#[test]
+fn missing_charset_and_inheritance_fields_are_reported() {
+    let mut source = RecordedSource::new(SERVER, "alice")
+        .without_column(CatalogQuery::Attributes, "charset")
+        .without_column(CatalogQuery::Attributes, "from_class_name");
+    let capture = capture(&mut source, &CaptureOptions::owners(["alice"])).unwrap();
+    let parent = table(&capture.tables, "ALICE", "parent");
+    for field in ["charset", "from_class_name"] {
+        assert!(
+            parent
+                .coverage
+                .iter()
+                .any(|n| n.path == format!("columns/a/{field}")),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn shared_and_class_attributes_are_reported_not_dropped() {
+    let mut rows = RecordedSource::new(SERVER, "alice").rows(&CatalogQuery::Attributes);
+    let attr_type = rows.columns.iter().position(|c| c == "attr_type").unwrap();
+    let attr_name = rows.columns.iter().position(|c| c == "attr_name").unwrap();
+    let class = rows.columns.iter().position(|c| c == "class_name").unwrap();
+    for row in &mut rows.rows {
+        if row[class] == cubrid_schema::catalog::CatalogValue::Text("parent".into())
+            && row[attr_name] == cubrid_schema::catalog::CatalogValue::Text("label".into())
+        {
+            row[attr_type] = cubrid_schema::catalog::CatalogValue::Text("SHARED".into());
+        }
+    }
+    let mut source = RecordedSource::new(SERVER, "alice").with_rows(CatalogQuery::Attributes, rows);
+    let capture = capture(&mut source, &CaptureOptions::owners(["alice"])).unwrap();
+    let parent = table(&capture.tables, "ALICE", "parent");
+    assert!(parent.columns.iter().all(|c| c.name != "label"));
+    assert!(parent
+        .coverage
+        .iter()
+        .any(|n| n.path == "columns/label" && n.reason == "shared_attribute_not_captured"));
+    assert!(!capture.is_complete());
+}
