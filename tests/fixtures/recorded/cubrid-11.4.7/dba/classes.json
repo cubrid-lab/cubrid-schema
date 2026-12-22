@@ -1,0 +1,12 @@
+{
+"sql": "SELECT * FROM db_class WHERE is_system_class = 'NO'",
+"columns": ["class_name","owner_name","class_type","is_system_class","tde_algorithm","partitioned","is_reuse_oid_class","collation","comment"],
+"rows": [
+["parent","ALICE","CLASS","NO","NONE","NO","YES","iso88591_bin",null],
+["child","ALICE","CLASS","NO","NONE","NO","YES","iso88591_bin",null],
+["order item","ALICE","CLASS","NO","NONE","NO","YES","iso88591_bin",null],
+["v_parent","ALICE","VCLASS","NO","NONE","NO","NO","iso88591_bin",null],
+["secret","CAROL","CLASS","NO","NONE","NO","YES","iso88591_bin",null],
+["v_secret","CAROL","VCLASS","NO","NONE","NO","NO","iso88591_bin",null]
+]
+}

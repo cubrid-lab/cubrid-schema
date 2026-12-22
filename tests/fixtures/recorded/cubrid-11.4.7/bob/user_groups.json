@@ -1,0 +1,9 @@
+{
+"sql": "SELECT u.name AS user_name, g.name AS group_name FROM db_user u, TABLE(u.groups) AS t(g)",
+"columns": ["user_name","group_name"],
+"rows": [
+["ALICE","PUBLIC"],
+["BOB","PUBLIC"],
+["CAROL","PUBLIC"]
+]
+}

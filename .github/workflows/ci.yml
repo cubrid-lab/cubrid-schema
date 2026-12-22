@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (default features)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (no default features)
+        run: cargo clippy --all-targets --no-default-features -- -D warnings
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Offline tests on recorded catalog rows
+        run: cargo test --all-targets
+      - name: Library without the live driver
+        run: cargo test --no-default-features
+
+  live:
+    name: live (CUBRID ${{ matrix.cubrid }})
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        # Recorded fixtures come from 11.4.7; other versions stay unverified
+        # until they are added here and pass.
+        cubrid: ["11.4"]
+    services:
+      cubrid:
+        image: cubrid/cubrid:${{ matrix.cubrid }}
+        env:
+          CUBRID_DB: testdb
+        ports:
+          - 33000:33000
+        options: >-
+          --health-cmd "csql -u dba testdb -c 'SELECT 1'"
+          --health-interval 15s
+          --health-timeout 10s
+          --health-retries 10
+          --health-start-period 30s
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Server build
+        run: docker exec ${{ job.services.cubrid.id }} cubrid_rel
+      - name: Live tests
+        env:
+          CUBRID_SCHEMA_TEST_SERVER: localhost:33000/testdb
+        run: cargo test --test live -- --nocapture
