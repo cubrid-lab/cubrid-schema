@@ -25,6 +25,23 @@ Unknown data type names are kept verbatim. A column default has a `state` of
 
 Snapshots can contain view SQL and default values. Treat them as sensitive.
 
+## Diff report
+
+`cubrid-schema diff before.json after.json` writes `{"format": "cubrid-schema.diff", "format_version": 1, "outcome": ..., "changes": [...]}`.
+`outcome` is `equivalent`, `drift` or `indeterminate`. Each change has `kind`
+(`added`, `removed`, `changed`, `indeterminate`), a stable `path` such as
+`tables/ALICE.child/columns/qty/default` (segments escaped as in JSON
+Pointer), `before`/`after` values and, for `indeterminate`, a `reason`.
+
+Objects are matched by owner-qualified name; renames are not guessed. A
+missing object is `removed` or `added` only when the other snapshot had
+complete coverage of that owner and family; otherwise it is
+`indeterminate` with the coverage reason (for example `privilege_filtered`
+or `owner_outside_scope`). A field that either side marks as not fully
+observed is `indeterminate` when it differs. Column order compares the
+relative order of columns present on both sides, so adding a column is one
+change. `--format text` prints one `kind path (reason)` line per change.
+
 ## Exit codes
 
 | Code | `capture` | `diff` |
