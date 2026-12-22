@@ -190,3 +190,15 @@ fn serial_use_is_not_drift_but_a_new_increment_is() {
         [(ChangeKind::Changed, "serials/ALICE.s_alice/increment")]
     );
 }
+
+#[test]
+fn a_changed_table_option_is_drift() {
+    let before = snapshot("alice", CaptureOptions::owners(["alice"]));
+    let mut after = before.clone();
+    after.tables[0].reuse_oid = Some(false);
+    let report = diff(&before, &after);
+    assert_eq!(
+        summary(&report.changes),
+        [(ChangeKind::Changed, "tables/ALICE.child/reuse_oid")]
+    );
+}

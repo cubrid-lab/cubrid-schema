@@ -216,13 +216,13 @@ fn read_snapshot(path: &std::path::Path) -> Result<Snapshot, Status> {
     let text = std::fs::read_to_string(path).map_err(|e| {
         fail(
             format!("cannot read {}: {e}", path.display()),
-            "Check the path; no comparison was made.",
+            "Check the path; nothing was produced.",
         )
     })?;
     Snapshot::from_json(&text).map_err(|e| {
         fail(
             format!("{}: {e}", path.display()),
-            "Pass two files written by `cubrid-schema capture`; no comparison was made.",
+            "Pass a file written by `cubrid-schema capture`; nothing was produced.",
         )
     })
 }

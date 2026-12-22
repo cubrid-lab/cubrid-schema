@@ -395,4 +395,8 @@ fn exported_ddl_recreates_an_equivalent_schema() {
     let recreated = snap(&server);
     let report = diff(&original, &recreated);
     assert_eq!(report.outcome, Outcome::Equivalent, "{:#?}", report.changes);
+    assert!(
+        original.equivalent(&recreated),
+        "structure and coverage match"
+    );
 }
