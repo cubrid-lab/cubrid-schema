@@ -1,0 +1,4 @@
+# Keep `cargo update` and new lockfiles within the declared rust-version
+# (Cargo 1.84+ reads this; older Cargo ignores it).
+[resolver]
+incompatible-rust-versions = "fallback"
