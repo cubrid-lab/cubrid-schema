@@ -146,3 +146,38 @@ fn unknown_types_are_preserved() {
         .flat_map(|t| &t.columns)
         .any(|c| c.data_type.name == "FUTURE_VECTOR"));
 }
+
+#[test]
+fn duplicate_qualified_names_are_rejected_but_other_owners_are_not() {
+    let snap = snapshot(
+        &mut RecordedSource::new(SERVER, "dba"),
+        "2026-12-22T00:00:00Z",
+    );
+    // Each family: duplicating an entry in the saved JSON must be rejected
+    // with the family and qualified name, instead of one copy silently
+    // replacing the other during a diff.
+    for family in ["tables", "views", "serials"] {
+        let mut json: serde_json::Value = serde_json::from_str(&snap.to_json()).unwrap();
+        let first = json[family][0].clone();
+        assert!(!first.is_null(), "fixture has no {family}");
+        json[family].as_array_mut().unwrap().push(first);
+        match Snapshot::from_json(&json.to_string()) {
+            Err(SnapshotError::DuplicateObject {
+                family: found,
+                name,
+            }) => {
+                assert_eq!(found, &family[..family.len() - 1]);
+                assert!(name.contains('.'), "{name}");
+            }
+            other => panic!("expected DuplicateObject for {family}, got {other:?}"),
+        }
+    }
+
+    // The same object name under a different owner is a different object.
+    let mut json: serde_json::Value = serde_json::from_str(&snap.to_json()).unwrap();
+    let mut other_owner = json["tables"][0].clone();
+    other_owner["name"]["owner"] = serde_json::json!("SOMEONE_ELSE");
+    json["tables"].as_array_mut().unwrap().push(other_owner);
+    let back = Snapshot::from_json(&json.to_string()).unwrap();
+    assert_eq!(back.tables.len(), snap.tables.len() + 1);
+}

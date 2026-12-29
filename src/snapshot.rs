@@ -117,6 +117,17 @@ pub enum SnapshotError {
         /// The version found.
         found: u64,
     },
+    /// Two objects in one family share a qualified name, so a comparison
+    /// keyed by that name would silently keep only one of them.
+    #[error(
+        "snapshot has duplicate {family} {name}; each qualified name may appear only once per family"
+    )]
+    DuplicateObject {
+        /// The object family: `table`, `view` or `serial`.
+        family: &'static str,
+        /// The duplicated qualified name.
+        name: String,
+    },
 }
 
 impl Snapshot {
@@ -211,6 +222,34 @@ impl Snapshot {
         let mut snapshot: Snapshot =
             serde_json::from_value(value).map_err(|e| SnapshotError::Invalid(e.to_string()))?;
         snapshot.normalize();
+        // After sorting, duplicates sit next to each other. Reject them
+        // here: the diff collects each family into a map keyed by qualified
+        // name, where a later duplicate would replace the earlier object
+        // and hide a contradictory definition. The same object name under
+        // a different owner is a different qualified name and stays valid.
+        for (family, names) in [
+            (
+                "table",
+                snapshot.tables.iter().map(|t| &t.name).collect::<Vec<_>>(),
+            ),
+            (
+                "view",
+                snapshot.views.iter().map(|v| &v.name).collect::<Vec<_>>(),
+            ),
+            (
+                "serial",
+                snapshot.serials.iter().map(|s| &s.name).collect::<Vec<_>>(),
+            ),
+        ] {
+            for pair in names.windows(2) {
+                if pair[0] == pair[1] {
+                    return Err(SnapshotError::DuplicateObject {
+                        family,
+                        name: pair[0].to_string(),
+                    });
+                }
+            }
+        }
         Ok(snapshot)
     }
 
