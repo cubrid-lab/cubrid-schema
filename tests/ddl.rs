@@ -113,6 +113,81 @@ fn unsupported_parts_are_left_out_with_machine_readable_warnings() {
     assert_eq!(parsed, ddl.warnings);
 }
 
+fn alice_serial(snap: &mut Snapshot) -> &mut cubrid_schema::model::Serial {
+    snap.serials
+        .iter_mut()
+        .find(|s| s.name.name == "s_alice")
+        .unwrap()
+}
+
+#[test]
+fn malformed_required_serial_parameters_omit_the_statement() {
+    let base = snapshot("alice", CaptureOptions::owners(["alice"]));
+    for (field, value) in [
+        ("increment", "1-2"),
+        ("increment", "-"),
+        ("increment", ""),
+        ("min_value", "--1"),
+        ("max_value", "10-"),
+    ] {
+        let mut snap = base.clone();
+        let serial = alice_serial(&mut snap);
+        let parameter = match field {
+            "increment" => &mut serial.increment,
+            "min_value" => &mut serial.min_value,
+            "max_value" => &mut serial.max_value,
+            _ => unreachable!(),
+        };
+        *parameter = Some(value.into());
+
+        let ddl = export(&snap);
+        assert!(!ddl.complete);
+        assert!(
+            !ddl.to_sql().contains("CREATE SERIAL [alice].[s_alice]"),
+            "{field} = {value:?}"
+        );
+        assert!(reasons(&ddl.warnings).contains(&(
+            "serials/ALICE.s_alice".into(),
+            String::new(),
+            "serial_parameter_unknown".into()
+        )));
+    }
+}
+
+#[test]
+fn malformed_serial_start_warns_and_keeps_the_other_clauses() {
+    let mut snap = snapshot("alice", CaptureOptions::owners(["alice"]));
+    alice_serial(&mut snap).start_value = Some("1-2".into());
+    let ddl = export(&snap);
+    let prefix = "CREATE SERIAL [alice].[s_alice]";
+    assert_eq!(
+        ddl.statements[position(&ddl.statements, prefix)],
+        format!("{prefix} INCREMENT BY 5 MINVALUE 100 MAXVALUE 10000 NOCYCLE CACHE 10")
+    );
+    assert!(reasons(&ddl.warnings).contains(&(
+        "serials/ALICE.s_alice".into(),
+        "start_value".into(),
+        "serial_start_value_unobservable".into()
+    )));
+}
+
+#[test]
+fn signed_and_wide_serial_parameters_keep_their_digits() {
+    let mut snap = snapshot("alice", CaptureOptions::owners(["alice"]));
+    let serial = alice_serial(&mut snap);
+    let maximum = "12345678901234567890123456789012345678";
+    serial.start_value = Some("200".into());
+    serial.increment = Some("-5".into());
+    serial.max_value = Some(maximum.into());
+
+    let ddl = export(&snap);
+    let prefix = "CREATE SERIAL [alice].[s_alice]";
+    assert_eq!(
+        ddl.statements[position(&ddl.statements, prefix)],
+        format!("{prefix} START WITH 200 INCREMENT BY -5 MINVALUE 100 MAXVALUE {maximum} NOCYCLE CACHE 10")
+    );
+}
+
 #[test]
 fn hidden_targets_skip_the_foreign_key_and_dependent_view() {
     // bob sees child and v_parent but not parent.
