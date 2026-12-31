@@ -13,6 +13,14 @@
 - If adding temporary tooling, identify its purpose, owner, local issue, evidence location and removal/review trigger. Prefer one-off manual execution over permanent CI for one-off work; justify new ongoing CI/test cost. Preserve stable supported tools and existing required checks.
 - Before readiness and merge, recheck the base, head, focused diff, dependencies, actual CI/review results and unresolved findings. A skipped/stale/rate-limited bot review is not evidence of review. Preserve the repository's existing CI, security, contributor, independent review and release requirements; this guidance adds no new required check or merge authority.
 
+**Verify the PR on GitHub.** Compare the base selector with the repository's
+current default branch and inspect Files changed. With GitHub CLI, use
+`gh repo view OWNER/REPO --json defaultBranchRef` and
+`gh pr view NUMBER --repo OWNER/REPO --json baseRefName,headRefOid,isDraft`.
+If the base differs, stop and confirm the documented exception. If the PR is
+a draft or a prerequisite is open, wait. Repeat after retargeting or a new
+commit and verify the diff, checks and review on the displayed commit.
+
 Read the PRD, roadmap and local contributor guide before changing behavior. Implementation follows the roadmap order; each work item lands in its own pull request. Run the offline checks in [docs/DEVELOPMENT_SETUP.md](docs/DEVELOPMENT_SETUP.md) before pushing, and the live checks when catalog queries change. Preserve the project boundary: No automatic migration, change application or cross-DBMS conversion. Advanced object families require separate evidence.
 
 Use original fixtures based on versioned CUBRID documentation or observed disposable-instance behavior. Record source revision, privilege context and the smallest check covering the changed contract. Separate executed checks from expected outcomes. Keep compatibility statements within the evidence matrix.
