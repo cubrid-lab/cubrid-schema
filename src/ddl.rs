@@ -311,7 +311,10 @@ fn export_serial(ex: &mut Exporter, serial: &Serial, unobservable_start: bool) {
     };
     let number = |v: &Option<String>| {
         v.as_deref()
-            .filter(|n| n.chars().all(|c| c.is_ascii_digit() || c == '-'))
+            .filter(|&n| {
+                let digits = n.strip_prefix('-').unwrap_or(n);
+                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+            })
             .map(str::to_string)
     };
     let mut sql = format!("CREATE SERIAL {name}");
