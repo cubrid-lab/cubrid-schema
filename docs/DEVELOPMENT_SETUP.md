@@ -27,7 +27,7 @@ of their own instead of the one that `make try` starts:
 ```sh
 docker run -d --name cubrid-schema-test -e CUBRID_DB=testdb -p 127.0.0.1:33001:33000 cubrid/cubrid:11.4
 # wait until `docker exec cubrid-schema-test csql -u dba testdb -c 'SELECT 1'` succeeds
-CUBRID_SCHEMA_TEST_SERVER=localhost:33001/testdb cargo test --test live
+CUBRID_SCHEMA_TEST_SERVER=127.0.0.1:33001/testdb cargo test --test live
 docker rm -f -v cubrid-schema-test
 ```
 
