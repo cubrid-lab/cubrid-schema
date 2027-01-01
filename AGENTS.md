@@ -26,3 +26,21 @@ Read the PRD, roadmap and local contributor guide before changing behavior. Impl
 Use original fixtures based on versioned CUBRID documentation or observed disposable-instance behavior. Record source revision, privilege context and the smallest check covering the changed contract. Separate executed checks from expected outcomes. Keep compatibility statements within the evidence matrix.
 
 Apply the [organization PR review standard](https://github.com/cubrid-lab/.github/blob/main/docs/PR_REVIEW_STANDARD.md). Check the current head, applicable checks and outstanding reviews. Obtain independent review for public APIs, library code, release notes and delivery workflows. Resolve review comments before merge.
+
+## Try it on a real CUBRID
+
+Before you change catalog queries or how captured metadata is read, reproduce the current behavior on a real server. Run the same thing again after the change.
+
+```bash
+make try                             # start CUBRID in Docker and wait for it
+make csql SQL="SELECT VERSION()"     # run one statement; without SQL it opens the shell
+```
+
+Reproduce by capturing with the tool, and compare that with the catalog query in `make csql`.
+
+- If a command fails, for example because port 33000 is taken, stop and report it. Do not test another server instead.
+- Start both runs from the same data: use tables of your own, and recreate them in between. Check first which tables your run drops or rewrites, because the database may already hold the person's tables.
+- Show the person you work with the command, the CUBRID version and both results, and suggest that they run it themselves.
+- If Docker is not available, say that this was not run. Offline tests do not replace it.
+- Changes to documentation only do not need it.
+- When both runs are done, `make docker-down` stops CUBRID and keeps the data. If CUBRID was already running before you started, leave it running. Do not delete the Docker volumes unless the person asks: the data may be theirs.
