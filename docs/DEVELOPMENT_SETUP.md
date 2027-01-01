@@ -26,8 +26,24 @@ of their own instead of the one that `make try` starts:
 
 ```sh
 docker run -d --name cubrid-schema-test -e CUBRID_DB=testdb -p 127.0.0.1:33001:33000 cubrid/cubrid:11.4
-# wait until `docker exec cubrid-schema-test csql -u dba testdb -c 'SELECT 1'` succeeds
+```
+
+If `docker run` reports that the name is taken, another run may be using that
+container: stop there. Otherwise wait until this command succeeds:
+
+```sh
+docker exec cubrid-schema-test csql -u dba testdb -c 'SELECT 1'
+```
+
+Then run the tests:
+
+```sh
 CUBRID_SCHEMA_TEST_SERVER=127.0.0.1:33001/testdb cargo test --test live
+```
+
+Remove your container when you are done:
+
+```sh
 docker rm -f -v cubrid-schema-test
 ```
 
