@@ -220,3 +220,121 @@ fn a_table_option_missing_from_an_older_snapshot_is_indeterminate() {
         Some("reuse_oid_unknown")
     );
 }
+
+#[test]
+fn column_metadata_coverage_notes_map_to_model_fields() {
+    use cubrid_schema::model::{CoverageNote, QualifiedName};
+
+    let base = snapshot("alice", CaptureOptions::owners(["alice"]));
+    let mut cleared = base.clone();
+    let child = cleared
+        .tables
+        .iter_mut()
+        .find(|t| t.name.name == "child")
+        .unwrap();
+    child
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "y")
+        .unwrap()
+        .data_type
+        .charset = None;
+    child
+        .coverage
+        .push(CoverageNote::new("columns/y/charset", "catalog_field_missing"));
+
+    for (before, after) in [(&base, &cleared), (&cleared, &base)] {
+        let report = diff(before, after);
+        assert_eq!(
+            summary(&report.changes),
+            [(
+                ChangeKind::Indeterminate,
+                "tables/ALICE.child/columns/y/data_type",
+            )]
+        );
+        assert_eq!(
+            report.changes[0].reason.as_deref(),
+            Some("catalog_field_missing")
+        );
+    }
+
+    let cases: [(&str, &str); 5] = [
+        ("collation", "tables/ALICE.child/columns/y/data_type"),
+        (
+            "domain_class_name",
+            "tables/ALICE.child/columns/y/data_type",
+        ),
+        (
+            "domain_owner_name",
+            "tables/ALICE.child/columns/y/data_type",
+        ),
+        (
+            "from_class_name",
+            "tables/ALICE.child/columns/y/inherited_from",
+        ),
+        (
+            "from_owner_name",
+            "tables/ALICE.child/columns/y/inherited_from",
+        ),
+    ];
+    for (note_field, expected_path) in cases {
+        let mut modified = base.clone();
+        let child = modified
+            .tables
+            .iter_mut()
+            .find(|t| t.name.name == "child")
+            .unwrap();
+        let col = child.columns.iter_mut().find(|c| c.name == "y").unwrap();
+        match note_field {
+            "collation" => col.data_type.collation = None,
+            "domain_class_name" | "domain_owner_name" => {
+                col.data_type.domain = Some(QualifiedName::new("ALICE", "parent"));
+            }
+            "from_class_name" | "from_owner_name" => {
+                col.inherited_from = Some(QualifiedName::new("ALICE", "parent"));
+            }
+            other => unreachable!("unexpected note field: {other}"),
+        }
+        child.coverage.push(CoverageNote::new(
+            format!("columns/y/{note_field}"),
+            "catalog_field_missing",
+        ));
+        let report = diff(&base, &modified);
+        assert_eq!(
+            summary(&report.changes),
+            [(ChangeKind::Indeterminate, expected_path)],
+            "note field {note_field}"
+        );
+        assert_eq!(
+            report.changes[0].reason.as_deref(),
+            Some("catalog_field_missing"),
+            "note field {note_field}"
+        );
+    }
+
+    let mut other_note = base.clone();
+    let child = other_note
+        .tables
+        .iter_mut()
+        .find(|t| t.name.name == "child")
+        .unwrap();
+    child
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "y")
+        .unwrap()
+        .data_type
+        .charset = None;
+    child
+        .coverage
+        .push(CoverageNote::new("columns/x/charset", "catalog_field_missing"));
+    let report = diff(&base, &other_note);
+    assert_eq!(
+        summary(&report.changes),
+        [(
+            ChangeKind::Changed,
+            "tables/ALICE.child/columns/y/data_type"
+        )]
+    );
+    assert_eq!(report.changes[0].reason, None);
+}

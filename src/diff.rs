@@ -273,7 +273,9 @@ fn model_path(note_path: &str) -> String {
             let field = match *field {
                 "default_value" => "default",
                 "is_nullable" => "nullable",
-                "data_type" | "prec" | "scale" => "data_type",
+                "data_type" | "prec" | "scale" | "charset" | "collation" | "domain_class_name"
+                | "domain_owner_name" => "data_type",
+                "from_class_name" | "from_owner_name" => "inherited_from",
                 other => other,
             };
             format!("columns/{}/{field}", escape_segment(column))
