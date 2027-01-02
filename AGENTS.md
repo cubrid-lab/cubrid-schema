@@ -41,9 +41,79 @@ Reproduce by capturing with the tool, and compare that with the catalog query in
 - If a command fails, for example because port 33000 is taken, stop and report it. Do not test another server instead.
 - Start both runs from the same data: use tables of your own, and recreate them in between. Check first which tables your run drops or rewrites, because the database may already hold the person's tables.
 - Show the person you work with the command, the CUBRID version and both results, and suggest that they run it themselves.
+- While the server is running, also try the cases next to your change: quoted and Korean names, an empty table, a view, and a user who does not own the objects. For a problem outside your task, follow "Report problems you find along the way" below.
 - If Docker is not available, say that this was not run. Offline tests do not replace it.
 - Changes to documentation only do not need it.
 - When both runs are done, `make docker-down` stops CUBRID and keeps the data. If CUBRID was already running before you started, leave it running. Do not delete the Docker volumes unless the person asks: the data may be theirs.
+
+## Report problems you find along the way
+
+When you find a problem outside your current task, do not fix it in the same pull request, and do not leave it only in the chat. Reproduce it on a real CUBRID, then file an issue in the repository whose code or documentation must change.
+
+1. **Ask once, before the first issue.** Ask the person you work with whether you may file the problems you find in this task as issues from their account. A yes covers the whole task. If they already asked you to file issues, do not ask again.
+2. **Reproduce it on a real server.** Use the commands in "Try it on a real CUBRID", and run the reproduction twice, each time from fresh tables of your own.
+3. **Search for duplicates.** Look at open and closed issues and pull requests, including merged ones. If it is already open, show the person that link instead. If a fixed problem is back, file a new issue that links the old one.
+4. **File it and show the link.** Give a minimal reproduction, the expected and actual results, and the CUBRID, Rust and cubrid-schema versions you used. Say that an AI agent found it and that it was reproduced on a real server.
+
+Show a draft instead of filing when the person has not said yes, when you could not run CUBRID, or when the two runs differ. Mark what you did not run as "not verified". If nobody can answer, put the draft in your final report.
+
+- Worth an issue: a bug, documentation that does not match the real behavior, or something that works differently on a supported CUBRID version. Style preferences, guesses and general refactoring ideas are not.
+- File at most three issues per task, the ones that affect users most. List the others in your final report.
+- Never put a vulnerability in a public issue, including a server crash or a way around a safety check; follow [SECURITY.md](SECURITY.md).
+- Leave out passwords, connection details, and private code or data.
+
+## Verify before you claim
+
+"Reproduced", "fixed" and "works" need output from a real CUBRID in the current task. Reading the code or passing offline tests is not enough for a claim about database behavior.
+
+### Check an issue
+
+Someone other than the finder should do this: another person, or an agent in a new session.
+
+1. **Use only what the issue says.** Run its reproduction on fresh tables. If you need a step that is not written there, note it.
+2. **Find where it goes wrong.** Run the same catalog query with `make csql`, as the same user. If the result is wrong there too, look at the server or the query. If it is right, look at how the tool reads, stores or compares it. First check that the tool and `make csql` use the same server and database: `make csql` ignores settings such as `CUBRID_SCHEMA_DSN`.
+3. **Check what is expected.** Compare with this repository's documentation and with a supported CUBRID version. A documented limit is not a bug.
+4. **Give one result:** reproduced, not reproduced, or not enough information, with the evidence below. Comment on the issue only if the person agreed. For an existing `good first issue`, give the result to the person instead.
+
+A maintainer decides what happens next. Do not close, relabel or prioritize the issue because of your result.
+
+### Check a fix
+
+- Show that the new test fails without the fix and passes with it. Run both.
+- Capture the same database twice, and show that `diff` reports nothing. Then change one object, and show that it reports that change.
+- Run the cases next to the change again, not only the one from the issue.
+
+### Evidence
+
+Give the commit, the exact commands, the output of `SELECT VERSION()`, the package versions, and the output of both runs. Copy the output as it is. You may cut it with `...`, and you must remove passwords and private data. For anything that you did not run, write "not verified" and why.
+
+### A separate server for checking
+
+Use this for another CUBRID version or a clean database, so that the person's database is not touched. Never open existing data with another CUBRID version.
+
+Choose a random number for this check and write it instead of `NNNN` in every command below, so that two checks at the same time never share a server. Docker Compose rejects the name if you leave `NNNN` in it. If port 33114 is taken, use another free port everywhere.
+
+Then check that the name is free. Both commands must print nothing; otherwise choose another number.
+
+```bash
+docker ps -aq --filter label=com.docker.compose.project=cubrid-schema-verify-NNNN
+docker volume ls -q --filter label=com.docker.compose.project=cubrid-schema-verify-NNNN
+```
+
+Start it, and repeat the settings on every command. For another version, also add `CUBRID_VERSION=11.2` to both:
+
+```bash
+make try COMPOSE_PROJECT_NAME=cubrid-schema-verify-NNNN CUBRID_TEST_PORT=33114
+make csql COMPOSE_PROJECT_NAME=cubrid-schema-verify-NNNN CUBRID_TEST_PORT=33114 SQL="SELECT VERSION()"
+```
+
+For scripts and tests, set the whole connection, because a value left in the shell can point to another server: `CUBRID_SCHEMA_DSN='cubrid://dba:@127.0.0.1:33114/testdb'`. The live tests read `CUBRID_SCHEMA_TEST_SERVER=127.0.0.1:33114/testdb` instead.
+
+When all checks are done, remove the server that you started, and only that one. This deletes its data:
+
+```bash
+docker compose -p cubrid-schema-verify-NNNN down -v
+```
 
 ## Issue difficulty (separate from size)
 
