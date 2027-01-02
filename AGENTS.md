@@ -72,7 +72,7 @@ Show a draft instead of filing when the person has not said yes, when you could 
 Someone other than the finder should do this: another person, or an agent in a new session.
 
 1. **Use only what the issue says.** Run its reproduction on fresh tables. If you need a step that is not written there, note it.
-2. **Find where it goes wrong.** Run the same catalog query with `make csql`, as the same user. If the result is wrong there too, look at the server or the query. If it is right, look at how the tool reads, stores or compares it. First check that the tool and `make csql` use the same server and database: `make csql` ignores settings such as `CUBRID_SCHEMA_DSN`.
+2. **Find where it goes wrong.** Run the same catalog query as the same user. `make csql` uses `dba`; when the schema tool uses another account, use CUBRID's SQL shell with that account on the same isolated server instead. If the result is wrong there too, look at the server or the query. If it is right, look at how the tool reads, stores or compares it. First check that the tool and `make csql` use the same server and database: `make csql` ignores settings such as `CUBRID_SCHEMA_DSN`.
 3. **Check what is expected.** Compare with this repository's documentation and with a supported CUBRID version. A documented limit is not a bug.
 4. **Give one result:** reproduced, not reproduced, or not enough information, with the evidence below. Comment on the issue only if the person agreed. For an existing `good first issue`, give the result to the person instead.
 
